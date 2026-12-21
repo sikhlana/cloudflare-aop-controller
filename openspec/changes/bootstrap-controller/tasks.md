@@ -63,11 +63,11 @@
 
 ## 10. Link decisions and the record (internal/links)
 
-- [ ] 10.1 Write table tests first for the decision from a link read: keep an own fresh link that is active, initializing or pending deployment; leave an own link to a stale leaf that is active or deploying for the zone's rotation; rewrite an own link that timed out or is being deleted; adopt a fresh trusted sibling link that is active, initializing or pending deployment; claim unlinked, disabled, outside the bundle, stale sibling, and a sibling link that timed out or is being deleted; void own undesired; leave sibling undesired; verify they fail
-- [ ] 10.2 Implement the decision function; verify the 10.1 tests pass
-- [ ] 10.3 Write envtest tests first for the record ConfigMap: created on first write, one key per zone, add before link, remove after void, concurrent zone changes applied by one in-process writer, retry on a conflicting update from a stale leader; verify they fail
-- [ ] 10.4 Implement the record store through the API reader and client (design.md decision 9); verify the 10.3 tests pass
-- [ ] 10.5 Update DESIGN.md's Links: a fresh trusted sibling link still deploying is adopted; a sibling link that failed to deploy or is being removed is claimed, and an own one is rewritten; verify the wording matches the hostname-linking spec, including the half-renewal-point bar and the wait before voiding already in DESIGN.md
+- [x] 10.1 Write table tests first for the decision from a link read: keep an own fresh link that is active, initializing or pending deployment; leave an own link to a stale leaf that is active or deploying for the zone's rotation; rewrite an own link that timed out or is being deleted; adopt a fresh trusted sibling link that is active, initializing or pending deployment; claim unlinked, disabled, outside the bundle, stale sibling, and a sibling link that timed out or is being deleted; void own undesired; leave sibling undesired; verify they fail
+- [x] 10.2 Implement the decision function; verify the 10.1 tests pass
+- [x] 10.3 Write envtest tests first for the record ConfigMap: created on first write, one key per zone, add before link, remove after void, concurrent zone changes applied by one in-process writer, retry on a conflicting update from a stale leader; verify they fail
+- [x] 10.4 Implement the record store through the API reader and client (design.md decision 9); verify the 10.3 tests pass
+- [x] 10.5 Update DESIGN.md's Links: a fresh trusted sibling link still deploying is adopted; a sibling link that failed to deploy or is being removed is claimed, and an own one is rewritten; verify the wording matches the hostname-linking spec, including the half-renewal-point bar and the wait before voiding already in DESIGN.md
 
 ## 11. Reconciler (internal/controller)
 
