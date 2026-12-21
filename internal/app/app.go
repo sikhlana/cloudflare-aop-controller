@@ -21,6 +21,7 @@ import (
 
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/discovery"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/metrics"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/zones"
@@ -89,6 +90,7 @@ func InfrastructureModules() fx.Option {
 func DomainModules() fx.Option {
 	return fx.Options(
 		zones.Module,
+		discovery.Module,
 		httphealth.ProvideCheck("cache", kube.NewCacheCheck),
 	)
 }

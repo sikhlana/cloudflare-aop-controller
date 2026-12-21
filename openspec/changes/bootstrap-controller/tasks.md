@@ -53,8 +53,8 @@
 
 ## 8. Discovery (internal/discovery)
 
-- [ ] 8.1 Write table tests first for every hostname-discovery scenario: opt-in annotation and GatewayClass filter, acceptance per parent, listener matching (wildcards both ways, no route hostnames, allowed namespaces by name and by label selector, section name, port), duplicates, wildcards reported, ListenerSet parents ignored, Namespace label changes; verify they fail
-- [ ] 8.2 Implement desired-state computation from cached Gateways, GatewayClasses, HTTPRoutes, GRPCRoutes and Namespaces, returning per-zone hostnames and the skipped ones with reasons; verify the 8.1 tests pass
+- [x] 8.1 Write table tests first for every hostname-discovery scenario: opt-in annotation and GatewayClass filter, acceptance per parent, listener matching (wildcards both ways, no route hostnames, allowed namespaces by name and by label selector, section name, port), duplicates, wildcards reported, ListenerSet parents ignored, Namespace label changes; verify they fail
+- [x] 8.2 Implement desired-state computation from cached Gateways, GatewayClasses, HTTPRoutes, GRPCRoutes and Namespaces, returning per-zone hostnames and the skipped ones with reasons; verify the 8.1 tests pass
 
 ## 9. Leaves (internal/leaves)
 
