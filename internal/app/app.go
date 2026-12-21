@@ -19,6 +19,7 @@ import (
 	"go.saifmahmud.name/pkg/telemetry/metric"
 	"go.saifmahmud.name/pkg/telemetry/trace"
 
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/metrics"
@@ -59,7 +60,8 @@ func Modules() fx.Option {
 }
 
 // InfrastructureModules returns the tier the others build on: telemetry, with metrics on controller-runtime's
-// Prometheus registry, logging, the Kubernetes client and manager, the HTTP stack and the probes.
+// Prometheus registry, logging, the Kubernetes client and manager, the Cloudflare client, the HTTP stack and the
+// probes.
 func InfrastructureModules() fx.Option {
 	version := cli.ReadBuildInfo().Version
 
@@ -73,6 +75,7 @@ func InfrastructureModules() fx.Option {
 		log.WithMiddleware(telemetry.LogMiddleware{}),
 		log.ProvideMiddleware(newLeaseReleaseLog),
 		kube.Module,
+		cloudflare.Module,
 		httpserver.Module,
 		httphealth.Module,
 		httphealth.WithComponentName(Name),

@@ -41,9 +41,9 @@
 
 ## 6. Cloudflare access (internal/cloudflare)
 
-- [ ] 6.1 Declare the consumer interface (list zones, list certificates, upload, delete, read hostname, write one hostname) with a mockgen directive; verify `make generate` writes the mock and a second run leaves no diff
-- [ ] 6.2 Write adapter tests first against an `httptest` server: void sends `enabled: null`; a null `enabled` reads as void, not false; a hostname with no association (404) reads as unlinked, not an error; pagination reads every page; the token header follows a rotated token file; a 429 beyond the deadline fails at the deadline; the limiter holds the rate with a burst of 1; change-driven calls overtake queued periodic reads; no error contains the token; verify they fail
-- [ ] 6.3 Implement the adapter over `github.com/cloudflare/cloudflare-go/v7` with the two-lane rate limiter, per-call deadline and token middleware (design.md decision 7), adding the dependencies this group first imports (cloudflare-go/v7 and golang.org/x/time at design.md's versions); verify the 6.2 tests pass and `go mod tidy` leaves no diff
+- [x] 6.1 Declare the consumer interface (list zones, list certificates, upload, delete, read hostname, write one hostname) with a mockgen directive; verify `make generate` writes the mock and a second run leaves no diff
+- [x] 6.2 Write adapter tests first against an `httptest` server: void sends `enabled: null`; a null `enabled` reads as void, not false; a hostname with no association (404) reads as unlinked, not an error; pagination reads every page; the token header follows a rotated token file; a 429 beyond the deadline fails at the deadline; the limiter holds the rate with a burst of 1; change-driven calls overtake queued periodic reads; no error contains the token; verify they fail
+- [x] 6.3 Implement the adapter over `github.com/cloudflare/cloudflare-go/v7` with the two-lane rate limiter, per-call deadline and token middleware (design.md decision 7), adding the dependencies this group first imports (cloudflare-go/v7 and golang.org/x/time at design.md's versions); verify the 6.2 tests pass and `go mod tidy` leaves no diff
 
 ## 7. Zones (internal/zones)
 
