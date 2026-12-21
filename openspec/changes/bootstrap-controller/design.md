@@ -64,6 +64,8 @@ Rejected: registering the reconciler from an `fx.Invoke` (builds the manager, an
 
 The manager gets `logr.FromSlogHandler(logger.Handler())`. The app tier adds one `fx.Invoke` that installs `ctrl.SetLogger` and `klog.SetSlogLogger` with the same logger, as kernel installs `slog.SetDefault`. They are process-wide third-party globals the app installs explicitly; without `ctrl.SetLogger`, controller-runtime prints a warning with a stack trace 30 seconds after start and drops its own logs.
 
+A log middleware in `internal/app` lowers one controller-runtime record to Debug: on every clean stop the leader releases its lease, client-go reports the release as a lost lease, and the manager logs `error received after stop sequence was engaged` with err `leader election lost` at Error (`pkg/manager/internal.go:534-540`), which would fire error-log alerts on every rollout. A lease lost while running still ends the run, which kernelrun logs at Error.
+
 ### 4. Probes from httphealth; controller-runtime's probe server off
 
 `HealthProbeBindAddress: "0"`. httphealth serves `/healthz` and `/readyz` on 9090, follows the metrics server, and gets one check, `cache`, which calls `mgr.GetCache().WaitForCacheSync` under the check's timeout.
@@ -220,3 +222,5 @@ None that change the specs, the approach or the tasks. DESIGN.md's open question
 ## Review fixes during implementation
 
 - Round 1: `Config` lost its root `Validate`, with `ErrSharedPort` and the shared-port check. configvalidator calls the outermost `Validate` in each branch, so each section's own already ran; the root method only re-listed them, a section missing from its list would silently lose its checks, and a failed tag anywhere hid every section's rules. A shared port already fails when the second server binds. `TestConfigReportsEverySection` shows one load reporting a tag failure and four sections' own rules together, which failed with the root method in place. Decision 11 says so.
+- Round 2: the clean-stop record above is lowered to Debug by `leaseReleaseLog`, provided through pkg log's middleware hook and reading log's own debug switch: with debug on it's passed on at Debug, otherwise dropped, since a middleware sees only records that already passed the logger's level; the same message with another error, and the error under another message, pass unchanged (`TestCleanStopLeaseRecordIsDebug`, which failed before the middleware). The real binary's run against envtest now logs no ERROR line on SIGTERM. Decision 3 says why.
+- Round 3: the Cloudflare call counter in docs/observability.md is `cloudflare_aop_api_calls_total`, not `cloudflare_aop_cloudflare_calls_total`, which repeated the prefix; the other metric names stand. Integration scenarios with two in-process controllers read each instance's own MeterProvider, built on a ManualReader and supplied through `metric.AsMeterProvider`, never the shared Prometheus registry; `/metrics` scraping stays with single-controller tests.

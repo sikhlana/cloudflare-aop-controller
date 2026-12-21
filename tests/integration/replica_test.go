@@ -14,12 +14,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/kernelrun"
 
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/app"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config/configtest"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/metrics"
 )
 
 // fastLease shortens leader election so tests see leases taken, renewed and lost in seconds.
@@ -53,6 +55,8 @@ func configure(t *testing.T, c cluster) string {
 	configtest.SetRequired(t)
 	t.Setenv("KUBECONFIG", c.kubeconfig)
 	t.Setenv(configtest.EnvPrefix+"KUBERNETES_NAMESPACE", c.namespace)
+	t.Setenv(configtest.EnvPrefix+"METRICS_HOST", "127.0.0.1")
+	t.Setenv(configtest.EnvPrefix+"METRICS_PORT", "0")
 	t.Setenv(configtest.EnvPrefix+"HEALTH_HOST", "127.0.0.1")
 	t.Setenv(configtest.EnvPrefix+"HEALTH_PORT", "0")
 
@@ -82,6 +86,7 @@ func startReplica(t *testing.T, file string) *replica {
 			app.Modules(),
 			kube.WithSettings(fastLease),
 			controller.ProvideRunner(),
+			httpserver.ProvideRunner(metrics.Name),
 			httphealth.ProvideRunner(),
 			fx.Invoke(func(m manager.Manager, h *httphealth.Handler) {
 				r.manager, r.probes = m, h

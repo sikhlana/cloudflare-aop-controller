@@ -183,6 +183,7 @@ Two clusters, `eu-1` and `us-1`, behind Cloudflare in the zone `example.com`:
   - operator config through `config/configloader` and `config/configvalidator`;
   - `log` and `telemetry`, and probes through `http/httphealth`.
 - **Kubernetes side:** `sigs.k8s.io/controller-runtime` for watches, caches and leader election, with the `sigs.k8s.io/gateway-api` types.
+- **Metrics:** a `http/httpserver` server on port 8090 serves controller-runtime's Prometheus registry with `prometheus/client_golang`'s `promhttp`; the controller's own instruments use the OpenTelemetry API, exported onto that registry by OpenTelemetry's Prometheus exporter. controller-runtime's own metrics and probe servers are off.
 - **Cloudflare side:** Cloudflare's official Go SDK, for hostname certificates and hostname links.
 - **Certificates:** the standard library's `crypto/x509` mints leaves and checks signatures.
 - **Release:** goreleaser builds a signed multi-arch image for GHCR and publishes the Helm chart to GHCR as an OCI artifact.

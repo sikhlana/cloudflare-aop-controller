@@ -16,10 +16,12 @@ import (
 	"go.saifmahmud.name/pkg/kernel"
 	"go.saifmahmud.name/pkg/log"
 	"go.saifmahmud.name/pkg/telemetry"
+	"go.saifmahmud.name/pkg/telemetry/metric"
 	"go.saifmahmud.name/pkg/telemetry/trace"
 
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/metrics"
 )
 
 // Name is the program's name: its root command, its config file and env prefix, and its telemetry service name.
@@ -56,17 +58,20 @@ func Modules() fx.Option {
 	)
 }
 
-// InfrastructureModules returns the tier the others build on: telemetry, logging, the Kubernetes client and manager,
-// the HTTP stack and the probes.
+// InfrastructureModules returns the tier the others build on: telemetry, with metrics on controller-runtime's
+// Prometheus registry, logging, the Kubernetes client and manager, the HTTP stack and the probes.
 func InfrastructureModules() fx.Option {
 	version := cli.ReadBuildInfo().Version
 
 	return fx.Options(
 		telemetry.Module,
 		trace.Module,
+		metric.Module,
+		fx.Provide(metric.AsMeterProvider(metrics.NewMeterProvider)),
 		telemetry.WithServiceName(Name),
 		telemetry.WithServiceVersion(version),
 		log.WithMiddleware(telemetry.LogMiddleware{}),
+		log.ProvideMiddleware(newLeaseReleaseLog),
 		kube.Module,
 		httpserver.Module,
 		httphealth.Module,
@@ -85,7 +90,9 @@ func DomainModules() fx.Option {
 
 // ServiceModules returns the service tier: the controller and the servers a command runs.
 func ServiceModules() fx.Option {
-	return fx.Options()
+	return fx.Options(
+		metrics.Module,
+	)
 }
 
 // installLoggers makes logger controller-runtime's and klog's. Without it controller-runtime drops its own records and

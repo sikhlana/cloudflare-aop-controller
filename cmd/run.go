@@ -5,9 +5,11 @@ import (
 	"go.uber.org/fx"
 
 	"go.saifmahmud.name/pkg/http/httphealth"
+	"go.saifmahmud.name/pkg/http/httpserver"
 	"go.saifmahmud.name/pkg/kernel"
 
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/metrics"
 )
 
 func newRunCommand(k kernel.App) *cobra.Command {
@@ -18,6 +20,7 @@ func newRunCommand(k kernel.App) *cobra.Command {
 func runRunners() fx.Option {
 	return fx.Options(
 		controller.ProvideRunner(),
+		httpserver.ProvideRunner(metrics.Name),
 		httphealth.ProvideRunner(),
 	)
 }

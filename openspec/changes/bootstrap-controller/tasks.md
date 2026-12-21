@@ -34,9 +34,10 @@
 
 ## 5. Metrics server and instruments (internal/metrics, internal/app)
 
-- [ ] 5.1 Write a test first that scrapes `/metrics` on a free port and expects controller-runtime's workqueue metrics and a test OTel counter, with no duplicate Go or process series; verify it fails
-- [ ] 5.2 Implement the `metrics` httpserver serving `promhttp.HandlerFor(metrics.Registry, ...)` and the app-supplied MeterProvider (OTel Prometheus exporter on that registry, via `metric.AsMeterProvider`), adding the dependencies this group first imports (the OTel Prometheus exporter and promhttp); verify the 5.1 test passes, the graph test still passes and `go mod tidy` leaves no diff
-- [ ] 5.3 Write `docs/observability.md` (metrics with their attributes, Events, logs, probes), linked from README, and update DESIGN.md's Technology with the metrics server and Prometheus exporter; verify every metric the operability spec lists is named in the doc
+- [x] 5.0 Review round 2: add a log middleware in `internal/app`, wired through pkg log's middleware hook, that lowers controller-runtime's clean-stop record (`error received after stop sequence was engaged` with err `leader election lost`) from Error to Debug and passes every other record unchanged, and add design.md decision 3's line on why; verify a test first shows the record at Debug with debug on and gone without it, the same message with another error still at Error, and the real binary's run against envtest logs no ERROR line on SIGTERM
+- [x] 5.1 Write a test first that scrapes `/metrics` on a free port and expects controller-runtime's workqueue metrics and a test OTel counter, with no duplicate Go or process series; verify it fails
+- [x] 5.2 Implement the `metrics` httpserver serving `promhttp.HandlerFor(metrics.Registry, ...)` and the app-supplied MeterProvider (OTel Prometheus exporter on that registry, via `metric.AsMeterProvider`), adding the dependencies this group first imports (the OTel Prometheus exporter and promhttp); verify the 5.1 test passes, the graph test still passes and `go mod tidy` leaves no diff
+- [x] 5.3 Write `docs/observability.md` (metrics with their attributes, Events, logs, probes), linked from README, and update DESIGN.md's Technology with the metrics server and Prometheus exporter; verify every metric the operability spec lists is named in the doc
 
 ## 6. Cloudflare access (internal/cloudflare)
 
