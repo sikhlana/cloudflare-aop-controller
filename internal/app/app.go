@@ -23,6 +23,7 @@ import (
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/metrics"
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/zones"
 )
 
 // Name is the program's name: its root command, its config file and env prefix, and its telemetry service name.
@@ -87,6 +88,7 @@ func InfrastructureModules() fx.Option {
 // nothing about how it's run, and the readiness checks on its dependencies.
 func DomainModules() fx.Option {
 	return fx.Options(
+		zones.Module,
 		httphealth.ProvideCheck("cache", kube.NewCacheCheck),
 	)
 }

@@ -64,7 +64,7 @@ That last part is a reconcile loop, so it belongs in a controller.
   - A wildcard hostname can't be linked. The controller reports it and skips it.
   - Routes the Gateway hasn't accepted are ignored, so the linked set follows what the origin actually serves.
   - Only the Gateway's own listeners count. Routes attached through a ListenerSet (Gateway API's Standard channel since v1.5) aren't followed yet, so their hostnames aren't linked.
-- **Zones:** each hostname goes to the zone with the longest matching suffix among the zones the API token can list. An optional allowlist narrows that. A hostname with no zone is reported and skipped. A zone removed from the allowlist is left as it is: the controller stops reading and writing there, its links and leaves keep working until the leaves expire, and it reports the zone once. Clearing it is the cleanup command's job (see [Uninstall](#uninstall)).
+- **Zones:** each hostname goes to the zone with the longest matching suffix among the zones the API token can list, resolved against the last complete listing, which the leader refreshes every resync; before the first, nothing resolves and nothing is reported as zoneless. An optional allowlist narrows which zones are managed: a hostname whose owning zone is outside it is skipped and reported, never assigned to a shorter suffix the allowlist holds. A hostname with no zone is reported and skipped. A zone removed from the allowlist is left as it is: the controller stops reading and writing there, its links and leaves keep working until the leaves expire, and it reports the zone once. Clearing it is the cleanup command's job (see [Uninstall](#uninstall)).
 - **CA:** a `kubernetes.io/tls` Secret holding the cluster's CA certificate and key. The controller watches it; when it changes, every leaf the previous CA signed is replaced (see [CA changes](#ca-changes)).
 - **Trusted siblings:** a bundle of the CA certificates of every cluster that may serve the same hostnames, this cluster's current and previous CAs included, read from a ConfigMap key (default `ca.crt`) that the controller watches. It's normally the same bundle the origins trust.
 - **Cluster name:** a name for this cluster, such as `eu-1`, unique among the clusters that share a zone and unchanged across CA changes. Every leaf carries it (see [Leaves](#leaves)).
@@ -129,6 +129,7 @@ The operator's PKI rotates a cluster's CA in three stages: the new CA joins ever
 | CA Secret missing or invalid | mint nothing; existing uploads keep working until they expire; report |
 | Token lacks a permission | report the zone; no partial clean-up |
 | Hostname without a zone, or wildcard | skip and report |
+| Zone listing fails, or fails part-way through its pages | keep resolving against the last complete list and retry at the next resync; before the first complete list, resolve nothing and report no hostname as zoneless |
 | Two replicas running | leader election; only the leader writes |
 | CA Secret changes | replace every owned leaf the new CA didn't sign at once, one rotation per zone; old leaves stay linked until replaced |
 | Restart during a CA change | old leaves are still owned (name and bundle), so the rotation resumes, reusing a new leaf already uploaded |

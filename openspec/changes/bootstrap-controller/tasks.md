@@ -47,9 +47,9 @@
 
 ## 7. Zones (internal/zones)
 
-- [ ] 7.1 Write tests first for longest-suffix resolution, the allowlist (an owning zone outside it is skipped, never reassigned; a zone removed from it gets no calls, keeps its record entries and is reported once), hostnames with no zone, no resolution before the first complete list, and a failed or partial listing keeping the previous list; verify they fail
-- [ ] 7.2 Implement zone resolution and the leader-only zone-list runnable that feeds the channel source (design.md decision 6); verify the 7.1 tests pass
-- [ ] 7.3 Update DESIGN.md: the Zones input says the allowlist narrows which zones are managed and never reassigns a hostname to a shorter suffix, and Failure modes gains a row for a failed zone listing; verify the wording matches the spec
+- [x] 7.1 Write tests first for longest-suffix resolution, the allowlist (an owning zone outside it is skipped, never reassigned; a zone removed from it gets no calls, keeps its record entries and is reported once), hostnames with no zone, no resolution before the first complete list, and a failed or partial listing keeping the previous list; verify they fail
+- [x] 7.2 Implement zone resolution and the leader-only zone-list runnable that feeds the channel source (design.md decision 6); verify the 7.1 tests pass
+- [x] 7.3 Update DESIGN.md: the Zones input says the allowlist narrows which zones are managed and never reassigns a hostname to a shorter suffix, and Failure modes gains a row for a failed zone listing; verify the wording matches the spec
 
 ## 8. Discovery (internal/discovery)
 
