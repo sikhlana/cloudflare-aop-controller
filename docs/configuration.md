@@ -35,13 +35,13 @@ Startup validates every setting before it contacts Kubernetes or Cloudflare, and
 | leaves.lifetime | CLOUDFLARE_AOP_CONTROLLER_LEAVES_LIFETIME | 720h (30 days) | Greater than 0. How long a new leaf is valid, never past the CA's own expiry. |
 | leaves.renew_before | CLOUDFLARE_AOP_CONTROLLER_LEAVES_RENEW_BEFORE | 240h (10 days) | Greater than 0 and shorter than the lifetime. The renewal point; half of it is the freshness bar for adopting a sibling's link. Keep it the same on every sibling. |
 | metrics.host | CLOUDFLARE_AOP_CONTROLLER_METRICS_HOST | empty: every interface | The address the metrics server listens on. |
-| metrics.port | CLOUDFLARE_AOP_CONTROLLER_METRICS_PORT | 8090 | From 0 to 65535, and not the health port. 0 picks a free port. |
+| metrics.port | CLOUDFLARE_AOP_CONTROLLER_METRICS_PORT | 8090 | From 0 to 65535. 0 picks a free port. A port another listener uses fails startup when the second one binds, naming the address. |
 | metrics.shutdown_timeout | CLOUDFLARE_AOP_CONTROLLER_METRICS_SHUTDOWN_TIMEOUT | 10s | Not negative. Bounds draining in-flight scrapes when the controller stops. |
 | metrics.tls | CLOUDFLARE_AOP_CONTROLLER_METRICS_TLS_* | off | Serves HTTPS; see go.saifmahmud.name/pkg/tls/tlsconfig for its keys. |
 | metrics.trusted_proxies | CLOUDFLARE_AOP_CONTROLLER_METRICS_TRUSTED_PROXIES_* | trusts none | See go.saifmahmud.name/pkg/http/httpserver for its keys. |
 | metrics.public_endpoint | CLOUDFLARE_AOP_CONTROLLER_METRICS_PUBLIC_ENDPOINT | false | See go.saifmahmud.name/pkg/http/httpserver. |
 | health.host | CLOUDFLARE_AOP_CONTROLLER_HEALTH_HOST | empty: every interface | The address the health probes listen on. |
-| health.port | CLOUDFLARE_AOP_CONTROLLER_HEALTH_PORT | 9090 | From 0 to 65535, and not the metrics port. 0 picks a free port. |
+| health.port | CLOUDFLARE_AOP_CONTROLLER_HEALTH_PORT | 9090 | From 0 to 65535. 0 picks a free port. A port another listener uses fails startup when the second one binds, naming the address. |
 | health.shutdown_timeout | CLOUDFLARE_AOP_CONTROLLER_HEALTH_SHUTDOWN_TIMEOUT | 10s | Not negative. |
 | health.tls | CLOUDFLARE_AOP_CONTROLLER_HEALTH_TLS_* | off | Serves HTTPS; see go.saifmahmud.name/pkg/tls/tlsconfig for its keys. |
 | health.trusted_proxies | CLOUDFLARE_AOP_CONTROLLER_HEALTH_TRUSTED_PROXIES_* | trusts none | See go.saifmahmud.name/pkg/http/httpserver for its keys. |

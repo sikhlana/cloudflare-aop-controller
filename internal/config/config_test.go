@@ -166,12 +166,6 @@ func TestConfigRejects(t *testing.T) {
 			file:    "leader_election:\n  enabled: true\n  id: \"\"\n",
 			wantKey: "leader_election.id",
 		},
-		{
-			name:    "metrics and health share a port",
-			env:     map[string]string{"HEALTH_PORT": "8090"},
-			wantKey: "health.port",
-			want:    config.ErrSharedPort,
-		},
 	}
 
 	for _, tt := range tests {
@@ -197,6 +191,33 @@ func TestConfigRejects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestConfigReportsEverySection breaks a tag in one section and a section's own rule in several others, and checks
+// one load reports them all, each under its key: every section owns its rules, and the validator's walk reaches each
+// section's Validate on its own, with no root method to list them.
+func TestConfigReportsEverySection(t *testing.T) {
+	file := configtest.Isolate(t)
+	configtest.SetRequired(t)
+
+	for k, v := range map[string]string{
+		"CA_SECRET_NAME":                  "",
+		"CLUSTER_NAME":                    "EU_1",
+		"CLOUDFLARE_API_TOKEN":            "",
+		"LEAVES_LIFETIME":                 "720h",
+		"LEAVES_RENEW_BEFORE":             "720h",
+		"TIMING_RESYNC_INTERVAL":          "10m",
+		"TIMING_ADOPTED_RECHECK_INTERVAL": "15m",
+	} {
+		t.Setenv(configtest.EnvPrefix+k, v)
+	}
+
+	err := loadErr(file)
+	require.ErrorContains(t, err, "ca_secret.name: fails required")
+	require.ErrorContains(t, err, "cluster_name: "+leaves.ErrInvalidClusterName.Error())
+	require.ErrorContains(t, err, "cloudflare.api_token: "+cloudflare.ErrMissingAPIToken.Error())
+	require.ErrorContains(t, err, "leaves.renew_before: "+leaves.ErrRenewBeforeNotBelowLifetime.Error())
+	require.ErrorContains(t, err, "timing.adopted_recheck_interval: "+controller.ErrRecheckAboveResync.Error())
 }
 
 // TestConfigNeverShowsToken fails the load in several ways with a token set, inline or as a malformed file URI, and

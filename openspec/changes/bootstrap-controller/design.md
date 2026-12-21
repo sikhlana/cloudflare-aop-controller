@@ -147,7 +147,7 @@ The record lives in the controller's namespace under a name from config (the cha
 | health.host, health.port | port 9090 | httphealth Config |
 | telemetry.* | pkg's | OTLP traces when an endpoint is set |
 
-`Config.Validate` checks the cross-field rules and runs each section's own validation, as the skill's template does. The per-call deadline, graceful shutdown timeout and concurrency bound are developer settings, not config.
+Each section owns its rules, as validate tags and a `Validate` method on its type (the renewal point below the lifetime on `leaves.Config`, the adopted re-check within the resync on `controller.TimingConfig`), and configvalidator's walk reaches every section's `Validate` on its own; `Config` has no `Validate` of its own, so a new section needs listing nowhere else. Two listeners on one port fail at startup when the second binds, naming the address. The per-call deadline, graceful shutdown timeout and concurrency bound are developer settings, not config.
 
 ### 12. Integration tests: envtest and a Cloudflare stub
 
@@ -213,3 +213,10 @@ None that change the specs, the approach or the tasks. DESIGN.md's open question
 
 - Task 1.5 now adds only the mockgen and govulncheck tool directives. As planned it also added the pkg modules and the proposal's dependencies in group 1, where nothing imports them yet, so `go mod tidy` would drop them and its no-diff check couldn't pass. Each dependency now arrives with the group that first imports it (tasks 2.2, 3.1, 4.3, 5.2 and 6.3), at the versions in Context above, so the no-diff check holds per group.
 - Task 1.6 now documents only what exists after group 1: the `.golangci.yml` row and every make target except `image`. As planned it pointed at `internal/app`, `internal/config` and the chart before they existed, and documented `make image` before the Dockerfile. Each row or command now arrives with its code: tasks 2.2 (`internal/config`), 3.1 (`internal/app`), 12.2 (the chart) and 13.1 (`make image`).
+- Group 4, the logger install: `ctrl.SetLogger` and `klog.SetSlogLogger` moved out of the shared graph into `app.ProcessLoggers()`, which `app.New` lists, so a process installs them once. In the shared graph, every in-process test replica called `klog.SetSlogLogger`, an unsynchronised global klog says to set only before anything logs, while an earlier replica's event broadcaster read it, and `-race` flagged it; the integration tests now list it once, in `TestMain`. The install stays in the app tier (decision 3).
+- Group 4, `kube.WithSettings`: a developer setting, used only by tests, that shortens leader election (lease duration, renew deadline, retry period) so lease scenarios run in seconds, as decision 12's scaled-down intervals ask. Zero fields keep controller-runtime's defaults, and production sets none.
+- Group 4, the cache check: besides `WaitForCacheSync` (decision 4), it fails before the manager runs and from the moment it starts stopping, through a runnable added to the manager on every replica that follows its run. A stopped informer cache still reports itself synced (controller-runtime `pkg/cache/internal/informers.go:292`), so `WaitForCacheSync` alone kept readiness at 200 after the run was cancelled.
+
+## Review fixes during implementation
+
+- Round 1: `Config` lost its root `Validate`, with `ErrSharedPort` and the shared-port check. configvalidator calls the outermost `Validate` in each branch, so each section's own already ran; the root method only re-listed them, a section missing from its list would silently lose its checks, and a failed tag anywhere hid every section's rules. A shared port already fails when the second server binds. `TestConfigReportsEverySection` shows one load reporting a tag failure and four sections' own rules together, which failed with the root method in place. Decision 11 says so.

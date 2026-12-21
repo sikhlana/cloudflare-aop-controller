@@ -15,6 +15,7 @@
 - [x] 2.1 Write tests first for the keys, defaults and rules in design.md decision 11 and the operability spec's settings scenarios (missing cluster name, invalid name, renewal point not below lifetime, adopted re-check above resync, `CLOUDFLARE_AOP_CONTROLLER_TIMING_RESYNC_INTERVAL` over the file, no token in any error); verify they fail
 - [x] 2.2 Implement `Config` (embedding `fx.Out`), `defaults()`, `Validate()` and `Provide` with configloader and configvalidator, and the `configtest` helpers, adding the dependencies this group first imports (pkg modules at design.md's versions) and AGENTS.md's Read-these-first row for `internal/config`; verify the 2.1 tests pass with `go test -run Config -v ./internal/config/...` and `go mod tidy` leaves no diff
 - [x] 2.3 Write `docs/configuration.md` listing every key, its env name, default and rule, linked from README; verify each key in it exists in `Config` and each `Config` key appears in it
+- [x] 2.4 Review round 1: remove the root `Config.Validate`, `ErrSharedPort` and the shared-port test case, so each section's own rules run through configvalidator's walk, and update docs/configuration.md and design.md decision 11; verify a new test fails with the root method and passes without it, reporting a tag failure and the cluster name, token, renewal point and re-check rules in one load
 
 ## 3. Application graph and commands (internal/app, cmd)
 
@@ -29,6 +30,7 @@
 - [x] 4.3 Implement `internal/kube` (rest config, scheme with Gateway API v1, manager, cache `ByObject`) and `controller.ProvideRunner()` returning `mgr.Start`, adding the dependencies this group first imports (controller-runtime, if 3.1 hasn't, and gateway-api at design.md's versions, and envtest's test-only imports); verify the 4.2 tests pass and `go mod tidy` leaves no diff
 - [x] 4.4 Add the httphealth `cache` check over `WaitForCacheSync`; verify with envtest that `/readyz` answers 503 before sync and 200 after on both the leader and a standby, and 503 once the run is cancelled
 - [x] 4.5 Verify with envtest that cancelling the run releases the lease (holder cleared) and the run returns nil, that a second replica takes the lease, and that a leader whose lease is taken from it (the Lease's holder overwritten) ends its run with an error and makes no further writes
+- [x] 4.6 Review round 1: record group 4's three additions in design.md beside the plan corrections (`app.ProcessLoggers()` set once per process, `kube.WithSettings` for tests, the cache check failing before start and after stop, each with its reason); verify `openspec validate bootstrap-controller --strict` passes
 
 ## 5. Metrics server and instruments (internal/metrics, internal/app)
 

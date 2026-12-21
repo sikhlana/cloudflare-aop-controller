@@ -3,11 +3,8 @@
 package config
 
 import (
-	"errors"
-
 	"go.uber.org/fx"
 
-	"go.saifmahmud.name/pkg/config/configvalidator"
 	"go.saifmahmud.name/pkg/http/httphealth"
 	"go.saifmahmud.name/pkg/telemetry"
 
@@ -21,7 +18,8 @@ import (
 )
 
 // Config is the program's operator config. It embeds fx.Out, so each section reaches its module as that module's own
-// Config type.
+// Config type. It has no Validate of its own: each section owns its rules, as validate tags and a Validate method, and
+// configvalidator's walk reaches every section's on its own, so a new section needs listing nowhere else.
 type Config struct {
 	fx.Out
 
@@ -38,32 +36,4 @@ type Config struct {
 	Metrics        metrics.Config            `mapstructure:"metrics"`
 	Health         httphealth.Config         `mapstructure:"health"`
 	Telemetry      telemetry.Config          `mapstructure:"telemetry"`
-}
-
-// Validate owns the whole tree's checks: configvalidator calls only the outermost Validate in each branch, so this one
-// runs every section's own through ValidateField, and a section added to Config must be listed here too. It also
-// returns ErrSharedPort under health.port when the health server shares the metrics server's port; port 0 picks a free
-// one and never clashes.
-func (c Config) Validate() error {
-	errs := []error{
-		configvalidator.ValidateField(&c, &c.ClusterName),
-		configvalidator.ValidateField(&c, &c.Cloudflare),
-		configvalidator.ValidateField(&c, &c.Gateways),
-		configvalidator.ValidateField(&c, &c.CASecret),
-		configvalidator.ValidateField(&c, &c.TrustBundle),
-		configvalidator.ValidateField(&c, &c.Record),
-		configvalidator.ValidateField(&c, &c.Kubernetes),
-		configvalidator.ValidateField(&c, &c.LeaderElection),
-		configvalidator.ValidateField(&c, &c.Timing),
-		configvalidator.ValidateField(&c, &c.Leaves),
-		configvalidator.ValidateField(&c, &c.Metrics),
-		configvalidator.ValidateField(&c, &c.Health),
-		configvalidator.ValidateField(&c, &c.Telemetry),
-	}
-
-	if c.Health.Port != 0 && c.Health.Port == c.Metrics.Port {
-		errs = append(errs, &configvalidator.Error{Key: "health.port", Err: ErrSharedPort})
-	}
-
-	return errors.Join(errs...)
 }
