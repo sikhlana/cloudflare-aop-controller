@@ -134,6 +134,7 @@ The operator's PKI rotates a cluster's CA in three stages: the new CA joins ever
 | CA Secret changes | replace every owned leaf the new CA didn't sign at once, one rotation per zone; old leaves stay linked until replaced |
 | Restart during a CA change | old leaves are still owned (name and bundle), so the rotation resumes, reusing a new leaf already uploaded |
 | CA Secret switches to a CA the trusted-siblings bundle doesn't hold | mint nothing with it; existing leaves keep working until they expire; report |
+| CA expires within the renewal point | keep linking new hostnames on leaves capped at the CA's expiry; rotate for time only when a new leaf would outlive the old; report the expiring CA |
 | A leaf naming this cluster verifies against no CA in the bundle (its CA retired too early) | not owned, so never voided or deleted; claim its desired hostnames at once, since origins refuse it; report it |
 | Linked sibling leaf expired or within half the renewal point (sibling stopped, or its rotation is stuck) | claim the hostname; never adopt it |
 | No free certificate slot for a new shard | its hostnames stay unlinked and pending; report; nothing is deleted to make room |

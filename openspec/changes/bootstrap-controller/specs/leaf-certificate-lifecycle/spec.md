@@ -114,7 +114,7 @@ When a new leaf is needed and the zone already holds 10 hostname certificates, t
 - **THEN** no certificate is uploaded or deleted, the hostnames that don't fit are reported as pending, and the pending metric counts them
 
 ### Requirement: Leaves are renewed at the renewal point
-When an own leaf's remaining validity falls to the configured renewal point, the controller SHALL start rotating it then, not at the next resync: upload a new leaf, repoint every hostname linked to the old one, wait for those links to go active, then delete the old leaf. The zone's other work SHALL continue while it waits.
+When an own leaf's remaining validity falls to the configured renewal point, and a new leaf from the current CA would expire later than it, the controller SHALL start rotating it then, not at the next resync: upload a new leaf, repoint every hostname linked to the old one, wait for those links to go active, then delete the old leaf. The zone's other work SHALL continue while it waits.
 
 #### Scenario: Leaf reaches the renewal point
 - **WHEN** an own leaf has 10 days left and the renewal point is 10 days
@@ -131,6 +131,10 @@ When an own leaf's remaining validity falls to the configured renewal point, the
 #### Scenario: Failure during a rotation
 - **WHEN** repointing fails part-way through a rotation
 - **THEN** the old leaf stays uploaded and its remaining links stay as they are, and the rotation resumes on a later reconcile
+
+#### Scenario: CA expiring within the renewal point
+- **WHEN** the CA expires in 8 days and the renewal point is 10 days
+- **THEN** no own leaf is rotated for time, new hostnames are still linked on leaves capped at the CA's expiry, and the expiring CA is reported
 
 ### Requirement: A CA change replaces every stale leaf at once
 When the CA Secret's CA changes to one the bundle holds, the controller SHALL rotate every own leaf the new CA didn't sign without waiting for its renewal point, one rotation per zone at a time, with zones proceeding in parallel.
