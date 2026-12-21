@@ -1,0 +1,213 @@
+schema: spec-driven
+
+context: |
+  Project: cloudflare-aop-controller: a Kubernetes controller that keeps Cloudflare per-hostname
+  Authenticated Origin Pulls in step with the hostnames Gateway API routes serve, for operators who
+  run origins behind Cloudflare. DESIGN.md holds the design.
+  This block is the constitution: AGENTS.md / CLAUDE.md and README.md point here rather than
+  restating it.
+  Position:
+    - Upstream: the cluster's Kubernetes API (Gateways, HTTPRoutes and GRPCRoutes from the Gateway API
+      CRDs; the CA Secret; the trusted-siblings bundle) and Cloudflare's API (zones, hostname
+      certificates and hostname links), reached with the operator's API token.
+    - Downstream: Cloudflare's edge, which presents the linked leaf on every origin connection, and the
+      origins, which admit only leaves that verify against the trusted-siblings bundle.
+    - Siblings: the same controller in other clusters that share zones. They coordinate only through
+      Cloudflare's link state, never directly.
+    - Contract: in each managed zone, every exact hostname an opted-in Gateway serves is linked to an
+      active leaf signed by a CA in the bundle. The controller changes only what it owns, and nothing
+      on an error.
+
+  Tech stack and layout:
+    - Go: one module (go.saifmahmud.name/cloudflare-aop-controller) and one binary, MIT licensed.
+    - go.saifmahmud.name/pkg for the CLI, the fx kernel, operator config, logging, telemetry and the
+      health probes; controller-runtime with the gateway-api types for watches, caches and leader
+      election; Cloudflare's official Go SDK for its API; crypto/x509 to mint leaves and check
+      signatures.
+    - Tools run on the host, pinned by mise (.go-version, mise.toml) and driven by make.
+    - Release: goreleaser builds a signed multi-arch image for GHCR and publishes the Helm chart to
+      GHCR as an OCI artifact.
+    - main.go and cmd/: command wiring only; run and version.
+    - internal/app: the fx graph, in infrastructure, domain and service tiers.
+    - internal/<module>: one concern each (discovery, zones, leaves, links, cloudflare, kube,
+      metrics), owning its Config.
+    - charts/cloudflare-aop-controller: the Helm chart; every operator setting is a value.
+    - tests/integration: envtest and the Cloudflare API stub.
+    - docs/: one topic per file, linked from README.md.
+    - Dockerfile (from source), goreleaser.Dockerfile and .goreleaser.yaml (release), make/ and
+      .github/ (tooling and CI).
+
+  Glossary:
+    - AOP: Authenticated Origin Pulls. Cloudflare presents a client certificate on every connection
+      to the origin, and the origin admits only certificates it trusts.
+    - Per-hostname, zone-level, global: AOP's three scopes; the most specific wins. Only per-hostname
+      is managed here.
+    - Opted-in Gateway: a Gateway annotated cloudflare-aop.saifmahmud.name/enabled: "true", optionally
+      narrowed to GatewayClasses.
+    - Desired hostname: an exact hostname an opted-in Gateway serves through a route it accepted,
+      resolved to a managed zone.
+    - Zone: the Cloudflare zone with the longest matching suffix among those the token can list,
+      narrowed by the optional allowlist.
+    - Cluster name: this cluster's stable identity, unique among the clusters that share a zone.
+      Every leaf names it.
+    - Cluster CA: the CA in the CA Secret. It signs this cluster's new leaves.
+    - Trusted-siblings bundle: the CA certificates of every cluster that may serve the same
+      hostnames, this cluster's current and previous CAs included. Normally the origins' bundle too.
+    - Sibling: another cluster running this controller against the same zones.
+    - Leaf: a client certificate minted from the cluster CA, whose subject names the cluster, and
+      uploaded to one zone as a hostname certificate.
+    - Shard: the hostnames of one zone that share one of this cluster's leaves.
+    - Owned: a leaf whose subject names this cluster and that verifies against the bundle, or a link
+      pointing at one.
+    - Stale: an owned leaf the current CA didn't sign, or one past its renewal point.
+    - Renewal point: how long before expiry a leaf is replaced. Half of it is the freshness bar
+      for adopting a sibling's link.
+    - Link: Cloudflare's association of one hostname with one hostname certificate.
+    - Adopt: leave a link that points at an active sibling leaf the bundle trusts and that stays
+      valid for more than half this controller's renewal point.
+    - Claim: link a hostname to this cluster's leaf because it is unlinked or disabled, or points
+      outside the bundle, or at a sibling leaf that is expired or has less than half the renewal
+      point left.
+    - Void: remove an owned link by setting enabled to null, never false (false also blocks
+      zone-level AOP for the hostname).
+    - Resync: the periodic re-read that catches changes made outside the cluster.
+    - CA rotation stages: trusted (the new CA joins every bundle), active (the CA Secret switches to
+      it), retired (the old CA leaves the bundles).
+  Independent axes, never conflate them:
+    - Trusted vs owned: adopt what the bundle trusts and is fresh; change only what is owned.
+    - Cluster name vs CA: ownership follows the name, which stays put; the CA rotates under it.
+    - Desired vs linked vs published: a route's hostname, its Cloudflare link and its DNS record
+      (External DNS) change separately and settle at different times.
+    - Zone vs Gateway vs cluster: a Gateway can span zones and a zone spans clusters; shards are per
+      zone per cluster.
+    - CA rotation vs leaf rotation: the operator's PKI rotates the CA; the controller rotates leaves,
+      including every stale one after a CA change.
+    - Ready vs leader: every replica syncs caches and answers probes; only the leader writes.
+
+  Principles:
+    - An error never removes: a failed read or write leaves links and leaves as they are.
+    - Change only what is owned: void only links to owned leaves; delete only owned leaves.
+    - Ownership follows the cluster name, not the CA, so a CA change never orphans a leaf.
+    - Adopt before claim, and adopt only fresh leaves: never overwrite an active, fresh link the
+      bundle trusts, which stops siblings fighting; never keep one that is expired or within half
+      the renewal point, which stops an orphaned leaf expiring while linked without racing a
+      healthy owner's renewal.
+    - Mint only with a CA the trusted-siblings bundle holds; origins refuse anything else.
+    - Cloudflare is the source of truth for what is uploaded and linked; a leaf's private key goes
+      only from memory to Cloudflare; the controller's record of linked hostnames only says which
+      hostnames to re-read.
+    - Desired state comes only from opted-in Gateways and the routes they accepted; no hostname
+      lists.
+    - Exact hostnames only: wildcards and hostnames with no zone are skipped and reported.
+    - Only the leader writes to Cloudflare.
+    - Every Cloudflare call has a named failure behaviour in DESIGN.md's failure modes; a new call
+      adds its row.
+
+  Conventions:
+    - Annotations and labels the controller reads or writes live under cloudflare-aop.saifmahmud.name/.
+    - Operator config comes only through configloader (snake_case keys, CLOUDFLARE_AOP_CONTROLLER_
+      env names) and is validated by configvalidator.
+    - The API token is given inline or as a file that may rotate, and is never logged.
+    - Go code follows go.saifmahmud.name/pkg's service shape: cmd/ is wiring, the app assembles one
+      fx graph, one Params struct per constructor.
+    - "Use X, not Y" rules are golangci-lint bans naming X, not prose.
+    - Logs, metrics and traces go through the injected slog logger and OpenTelemetry providers; the
+      only process-wide globals are the ones the app installs.
+    - Integration tests run on envtest (a real kube-apiserver and etcd) with an httptest stub of
+      Cloudflare's API, in tests/integration, skipped under -short; an end-to-end run of the real
+      image in kind comes later. Never a real Cloudflare zone in tests.
+    - Conventional Commits, and PR titles in the same form.
+    - Public repo: examples use example.com and clusters such as eu-1 and us-1. No employer, company
+      or internal names, hostnames or infrastructure in code, docs, specs or commits; review
+      enforces it.
+
+  Domain notes:
+    - Pre-exists, not created here: Cloudflare zones, their DNS records (External DNS) and the API
+      token; the CA Secret and the trusted-siblings bundle (the operator's PKI); the Gateway API CRDs
+      and the Gateway implementation; the origins' client-certificate verification.
+    - The operator's PKI retires an old CA only once no hostname certificate it issued is listed in
+      any zone the controller manages.
+    - Voiding a link drops the hostname to zone-level or global AOP, so origins that trust only the
+      bundle refuse it until a sibling claims it.
+    - A linked certificate can't be deleted until its links are voided, and Cloudflare limits
+      certificates per zone and hostnames per certificate (DESIGN.md has the limits), so a forgotten
+      link pins a certificate slot.
+    - Removing a Gateway's opt-in, a route or a hostname makes it undesired, and owned links are
+      voided.
+    - A CA change replaces every owned leaf the new CA didn't sign. Changing the cluster name orphans
+      the existing leaves.
+    - Uninstalling leaves the controller's links and leaves in Cloudflare; they stop admitting
+      traffic once the leaves expire.
+    - Shared across siblings: the zones, their certificate quota and the API rate limit.
+
+rules:
+  proposal:
+    - >-
+      State the blast radius: which capability specs and which services/modules/environments are
+      affected (two separate lists), and the rollout order.
+    - >-
+      Rollout: a release reaches one cluster first (for example eu-1) and completes a resync there
+      before its siblings. A change to how leaves are minted or recognised, or to adopt, claim or
+      void, is BREAKING for mixed-version siblings and says how they coexist.
+    - >-
+      Call out anything that replaces rather than updates in place (identities, stateful resources,
+      schema), and anything breaking for consumers, marked BREAKING.
+    - >-
+      Call out any divergence from the principles and conventions above.
+  specs:
+    - >-
+      Specs are named for capabilities (abilities the system has), never for services or deployables.
+      One capability may be implemented by several services and one service may implement several;
+      each spec says which services carry it today.
+    - >-
+      Requirements describe the contract from the consumer's side, not the implementation, and stay
+      true across a refactor.
+    - >-
+      Use SHALL/MUST/MAY (RFC 2119). Each requirement has at least one scenario headed exactly
+      `#### Scenario:`.
+    - >-
+      Scenarios are checkable against something real.
+    - >-
+      Scenarios are checked against unit tests, integration tests (envtest's API server and the
+      Cloudflare API stub), helm template for the chart and goreleaser check for the release; never
+      against a real Cloudflare zone. Behaviour only a live zone shows goes in design.md's migration
+      plan.
+  design:
+    - >-
+      Record exact before/after values for risky changes (versions moved, roles and scopes granted,
+      address arithmetic, data migrations) and which existing state was checked.
+    - >-
+      Name any new dependency and why it beats hand-rolled code.
+    - >-
+      Reference the prior exploration or decision when one exists. Durable rationale moves to
+      docs/<topic>.md at archive; design.md is the discussion surface, not its final home.
+  tasks:
+    - >-
+      Group tasks by unit (service, module, app); each fits in one PR.
+    - >-
+      End tasks at what the change's own PR can verify. Merging, watching CI, rollout to later
+      environments and post-release checks aren't tasks: put what each must show in design.md's
+      migration plan.
+    - >-
+      Include the verification chain as explicit tasks, per touched unit.
+    - >-
+      Verification chain, per touched unit: make fix, make lint, make generate with no diff, make
+      test (integration included), make test-short, make vulncheck, go mod tidy with no diff; helm
+      lint and helm template when the chart changes; goreleaser check when the release changes;
+      actionlint and hadolint for touched workflows and Dockerfiles; openspec validate --strict.
+    - >-
+      Include README/docs tasks for changed public surfaces, and version-bump tasks where units are
+      versioned.
+
+operations:
+  apply:
+    guidance:
+      - >-
+        Verify with real output; never claim a run, plan or apply that didn't happen.
+      - >-
+        Run the repo's linters before marking a task complete.
+  archive:
+    guidance:
+      - >-
+        Before archiving, record in design.md what actually happened, covering deviations from the
+        design, fixes made in review and follow-ups left open.
