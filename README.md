@@ -8,3 +8,6 @@ Cloudflare's global origin-pull certificate is shared by every Cloudflare accoun
 
 ## How
 Not released yet. The design is in [DESIGN.md](DESIGN.md).
+
+## Develop
+See [docs/development.md](docs/development.md) to build and test it.

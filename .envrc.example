@@ -1,0 +1,42 @@
+# cloudflare-aop-controller: local dev environment. Copy to .envrc, then run `direnv allow` yourself.
+# Every variable the controller reads is listed here. Secrets stay outside the repo; this file only points at them.
+
+# Inherit a parent directory's .envrc, if any.
+source_up_if_exists
+
+# Config keys bind to CLOUDFLARE_AOP_CONTROLLER_-prefixed env vars (dots -> underscores); docs/configuration.md lists
+# each key, its default and its rule. A secret is a configvalue field: set it to a file: URI, never to the secret.
+
+# Required.
+export CLOUDFLARE_AOP_CONTROLLER_CLUSTER_NAME="eu-1"
+export CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_API_TOKEN="file://${HOME}/.local/share/cloudflare-aop-controller/api-token"
+export CLOUDFLARE_AOP_CONTROLLER_CA_SECRET_NAMESPACE=""
+export CLOUDFLARE_AOP_CONTROLLER_CA_SECRET_NAME=""
+export CLOUDFLARE_AOP_CONTROLLER_TRUST_BUNDLE_NAMESPACE=""
+export CLOUDFLARE_AOP_CONTROLLER_TRUST_BUNDLE_NAME=""
+
+# Optional: empty keeps the default.
+export CLOUDFLARE_AOP_CONTROLLER_TRUST_BUNDLE_KEY=""
+export CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_ZONES=""
+export CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_REQUESTS_PER_SECOND=""
+export CLOUDFLARE_AOP_CONTROLLER_GATEWAYS_GATEWAY_CLASSES=""
+export CLOUDFLARE_AOP_CONTROLLER_RECORD_NAME=""
+# Out of the cluster there is no in-cluster namespace to detect, so name the one the controller runs as.
+export CLOUDFLARE_AOP_CONTROLLER_KUBERNETES_NAMESPACE="default"
+export CLOUDFLARE_AOP_CONTROLLER_LEADER_ELECTION_ENABLED=""
+export CLOUDFLARE_AOP_CONTROLLER_LEADER_ELECTION_ID=""
+export CLOUDFLARE_AOP_CONTROLLER_TIMING_RESYNC_INTERVAL=""
+export CLOUDFLARE_AOP_CONTROLLER_TIMING_ADOPTED_RECHECK_INTERVAL=""
+export CLOUDFLARE_AOP_CONTROLLER_LEAVES_LIFETIME=""
+export CLOUDFLARE_AOP_CONTROLLER_LEAVES_RENEW_BEFORE=""
+export CLOUDFLARE_AOP_CONTROLLER_METRICS_HOST=""
+export CLOUDFLARE_AOP_CONTROLLER_METRICS_PORT="8090"
+export CLOUDFLARE_AOP_CONTROLLER_HEALTH_HOST=""
+export CLOUDFLARE_AOP_CONTROLLER_HEALTH_PORT="9090"
+# Traces export only once an endpoint is set (here or through OTEL_EXPORTER_OTLP_ENDPOINT).
+export CLOUDFLARE_AOP_CONTROLLER_TELEMETRY_ENDPOINT=""
+
+# The Kubernetes client reads the cluster from KUBECONFIG (default ~/.kube/config) when run outside a cluster.
+# export KUBECONFIG="${HOME}/.kube/config"
+
+# Tools come from mise (mise.toml and .go-version), not from here: never `use mise`.

@@ -1,0 +1,271 @@
+# golangci-lint v2. Based on go.saifmahmud.name/pkg's config (itself from maratori's golden config), with the
+# controller's bans. Run through `make lint` / `make fix`; formatting comes from `--fix`, never by hand.
+version: "2"
+
+issues:
+  max-same-issues: 50
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+    - golines
+  settings:
+    goimports:
+      # This module's own path: shared modules sort as third-party.
+      local-prefixes:
+        - go.saifmahmud.name/cloudflare-aop-controller
+    golines:
+      max-len: 120
+
+linters:
+  enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - canonicalheader
+    - copyloopvar
+    - cyclop
+    - depguard
+    - dupl
+    - durationcheck
+    - errcheck
+    - errname
+    - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - forbidigo
+    - funcorder
+    - funlen
+    - gocheckcompilerdirectives
+    - gochecknoinits
+    - gochecksumtype
+    - gocognit
+    - goconst
+    - gocritic
+    - gocyclo
+    - godot
+    - gomoddirectives
+    - goprintffuncname
+    - gosec
+    - govet
+    - iface
+    - ineffassign
+    - intrange
+    - loggercheck
+    - makezero
+    - mirror
+    - modernize
+    - musttag
+    - nakedret
+    - nestif
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - noctx
+    - nolintlint
+    - nonamedreturns
+    - nosprintfhostport
+    - perfsprint
+    - predeclared
+    - reassign
+    - recvcheck
+    - revive
+    - rowserrcheck
+    - sloglint
+    - spancheck
+    - sqlclosecheck
+    - staticcheck
+    - testableexamples
+    - testifylint
+    - testpackage
+    - tparallel
+    - unconvert
+    - unparam
+    - unused
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
+    - wsl_v5
+
+  settings:
+    cyclop:
+      max-complexity: 30
+      package-average: 15.0
+
+    depguard:
+      rules:
+        non-test files:
+          files:
+            - "!$test"
+          deny:
+            - pkg: math/rand$
+              desc: Use math/rand/v2 instead.
+        all files:
+          files:
+            - "$all"
+          deny:
+            - pkg: log$
+              desc: Use the injected *slog.Logger.
+            - pkg: github.com/golang/mock
+              desc: Use go.uber.org/mock.
+        cloudflare-go:
+          # Lax: everything is allowed unless denied, and the allow entry carves /v7 out of the deny.
+          list-mode: lax
+          files:
+            - "$all"
+          allow:
+            - github.com/cloudflare/cloudflare-go/v7
+          deny:
+            - pkg: github.com/cloudflare/cloudflare-go
+              desc: Use github.com/cloudflare/cloudflare-go/v7.
+
+    errcheck:
+      check-type-assertions: true
+
+    exhaustive:
+      check:
+        - switch
+        - mapliteral
+
+    forbidigo:
+      # Resolve identifiers through type information, so methods match as <pkg>.<Type>.<Method> and import aliases
+      # can't dodge a ban. Every "use X, not Y" convention whose Y is a symbol belongs here.
+      analyze-types: true
+      forbid:
+        - pattern: ^testing\.(T|B|F|TB)\.(Fatal|Fatalf|Error|Errorf|Fail|FailNow)$
+          pkg: ^testing$
+          msg: Report failures through testify (require.* to stop, assert.* to continue).
+        - pattern: ^errors\.As$
+          pkg: ^errors$
+          msg: Use errors.AsType[T] instead.
+        - pattern: ^fx\.Shutdowner$
+          pkg: ^go\.uber\.org/fx$
+          msg: Return from a kernelrun runner instead; kernelrun.Run never listens for a shutdown request.
+        - pattern: ^os\.Exit$
+          pkg: ^os$
+          msg: Return cli.Exit(code, err) from the command; os.Exit skips deferred cleanup and fx's stop hooks.
+        - pattern: ^os\.(Getenv|LookupEnv|Environ)$
+          pkg: ^os$
+          msg: Operator settings come through Config, loaded by configloader.
+        - pattern: ^http\.(ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)$
+          pkg: ^net/http$
+          msg: Declare servers with httpserver and run them with a command's httpserver.ProvideRunner.
+        - pattern: ^otel\.(Tracer|Meter|GetTracerProvider|GetMeterProvider|GetTextMapPropagator)$
+          pkg: ^go\.opentelemetry\.io/otel$
+          msg: Take the trace.TracerProvider or propagation.TextMapPropagator by injection.
+        - pattern: ^otel\.(SetTracerProvider|SetMeterProvider|SetTextMapPropagator)$
+          pkg: ^go\.opentelemetry\.io/otel$
+          msg: List telemetry.InstallGlobals instead.
+        # Process-wide loggers: only internal/app installs them (exclusions below); modules take the injected logger.
+        - pattern: ^controllerruntime\.(SetLogger|Log|LoggerFrom)$
+          pkg: ^sigs\.k8s\.io/controller-runtime$
+          msg: Take the injected *slog.Logger; only internal/app installs the process-wide loggers.
+        - pattern: ^log\.(SetLogger|Log|FromContext)$
+          pkg: ^sigs\.k8s\.io/controller-runtime/pkg/log$
+          msg: Take the injected *slog.Logger; only internal/app installs the process-wide loggers.
+        - pattern: ^klog\..*$
+          pkg: ^k8s\.io/klog/v2$
+          msg: Take the injected *slog.Logger; only internal/app installs the process-wide loggers.
+        # controller-runtime's Prometheus registry: only internal/app and internal/metrics touch it (exclusions below).
+        - pattern: ^metrics\.Registry$
+          pkg: ^sigs\.k8s\.io/controller-runtime/pkg/metrics$
+          msg: Record through the injected metric.MeterProvider; only internal/app and internal/metrics use the registry.
+        - pattern: ^prometheus\.MustRegister$
+          pkg: ^github\.com/prometheus/client_golang/prometheus$
+          msg: Record through the injected metric.MeterProvider; only internal/app and internal/metrics use the registry.
+
+    funcorder:
+      struct-method: false
+
+    funlen:
+      lines: 100
+      statements: 50
+
+    gochecksumtype:
+      default-signifies-exhaustive: false
+
+    gocognit:
+      min-complexity: 20
+
+    gocritic:
+      settings:
+        captLocal:
+          paramsOnly: false
+        underef:
+          skipRecvDeref: false
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+      settings:
+        shadow:
+          strict: true
+
+    nakedret:
+      max-func-lines: 0
+
+    nolintlint:
+      allow-no-explanation: [funlen, gocognit, golines]
+      require-explanation: true
+      require-specific: true
+
+    perfsprint:
+      strconcat: false
+
+    reassign:
+      patterns:
+        - ".*"
+
+    sloglint:
+      attr-only: true
+      no-global: all
+      context: scope
+
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1016
+        - -QF1008
+
+    usetesting:
+      os-temp-dir: true
+      context-background: true
+      context-todo: true
+
+    wsl_v5:
+      cuddle-max-statements: 0
+      enable:
+        - after-block
+
+  exclusions:
+    warn-unused: true
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      # A defer stays directly under the statement that acquired what it releases.
+      - text: "too many statements above defer"
+        linters: [wsl_v5]
+      - path: '_test\.go'
+        linters:
+          - bodyclose
+          - dupl
+          - errcheck
+          - funlen
+          - goconst
+          - gosec
+          - noctx
+      # The app tier installs the process-wide loggers, as kernel installs slog's default.
+      - path: ^internal/app/
+        text: only internal/app installs the process-wide loggers
+        linters: [forbidigo]
+      # The app tier builds the MeterProvider on controller-runtime's registry; internal/metrics serves it.
+      - path: ^internal/(app|metrics)/
+        text: only internal/app and internal/metrics use the registry
+        linters: [forbidigo]

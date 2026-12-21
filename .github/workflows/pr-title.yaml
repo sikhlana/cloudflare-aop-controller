@@ -1,0 +1,41 @@
+# Squash merges make the PR title the commit subject, so it's a Conventional Commit, as the constitution asks: a
+# lowercase subject with no full stop. Kept out of ci.yaml so editing a title doesn't re-run CI.
+name: PR Title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: PR Title OK
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check the Title Is a Conventional Commit
+        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            refactor
+            test
+            docs
+            build
+            ci
+            chore
+            revert
+          subjectPattern: ^[a-z].*[^.]$
+          subjectPatternError: |
+            The description "{subject}" in "{title}" must start with a lowercase letter and must not end with a period.

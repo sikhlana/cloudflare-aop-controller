@@ -208,3 +208,8 @@ Nothing is deployed and nothing is published by this change.
 ## Open Questions
 
 None that change the specs, the approach or the tasks. DESIGN.md's open questions 7, 10 and 11 are answered by the live check in the migration plan.
+
+## Plan corrections during implementation
+
+- Task 1.5 now adds only the mockgen and govulncheck tool directives. As planned it also added the pkg modules and the proposal's dependencies in group 1, where nothing imports them yet, so `go mod tidy` would drop them and its no-diff check couldn't pass. Each dependency now arrives with the group that first imports it (tasks 2.2, 3.1, 4.3, 5.2 and 6.3), at the versions in Context above, so the no-diff check holds per group.
+- Task 1.6 now documents only what exists after group 1: the `.golangci.yml` row and every make target except `image`. As planned it pointed at `internal/app`, `internal/config` and the chart before they existed, and documented `make image` before the Dockerfile. Each row or command now arrives with its code: tasks 2.2 (`internal/config`), 3.1 (`internal/app`), 12.2 (the chart) and 13.1 (`make image`).
