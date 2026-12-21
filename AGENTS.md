@@ -8,6 +8,7 @@ A Kubernetes controller that keeps Cloudflare per-hostname Authenticated Origin 
 |------|------|
 | openspec/config.yaml | The constitution: position, stack, glossary, principles, conventions, and the rules for every OpenSpec artifact |
 | DESIGN.md | The controller's design, its failure modes and the open questions |
+| internal/app/app.go | The fx graph: the modules every command shares, one function per tier, and the only place process-wide loggers are installed |
 | internal/config | The operator config: every value an operator can set, its defaults and its validation; each section is the owning module's Config |
 | .golangci.yml | Lint and format rules, including the "use X, not Y" bans |
 

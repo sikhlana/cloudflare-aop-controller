@@ -18,9 +18,9 @@
 
 ## 3. Application graph and commands (internal/app, cmd)
 
-- [ ] 3.1 Write `internal/app` with the three tiers (design.md decision 1) and the app-tier invoke installing `ctrl.SetLogger` and `klog.SetSlogLogger` from the app's logger, adding the dependencies this group first imports (pkg modules at design.md's versions, and controller-runtime and klog for the logger install) and AGENTS.md's Read-these-first row for `internal/app`; verify a unit test shows controller-runtime's logger writes through the app's handler and `go mod tidy` leaves no diff
-- [ ] 3.2 Write `main.go`, `cmd/root.go`, `cmd/run.go` with `runRunners()` and `cmd/export_test.go`, plus `version` via `cli.NewVersionCommand`; verify `go run . version` prints a version without config and `go run . run --help` lists the flags
-- [ ] 3.3 Write the graph test (`fx.ValidateApp` over `runRunners()`, as the skill's `TestServeGraph`); verify it fails when a provider is removed and passes with the full graph
+- [x] 3.1 Write `internal/app` with the three tiers (design.md decision 1) and the app-tier invoke installing `ctrl.SetLogger` and `klog.SetSlogLogger` from the app's logger, adding the dependencies this group first imports (pkg modules at design.md's versions, and controller-runtime and klog for the logger install) and AGENTS.md's Read-these-first row for `internal/app`; verify a unit test shows controller-runtime's logger writes through the app's handler and `go mod tidy` leaves no diff
+- [x] 3.2 Write `main.go`, `cmd/root.go`, `cmd/run.go` with `runRunners()` and `cmd/export_test.go`, plus `version` via `cli.NewVersionCommand`; verify `go run . version` prints a version without config and `go run . run --help` lists the flags
+- [x] 3.3 Write the graph test (`fx.ValidateApp` over `runRunners()`, as the skill's `TestServeGraph`); verify it fails when a provider is removed and passes with the full graph
 
 ## 4. Kubernetes side and the manager runner (internal/kube, internal/controller)
 

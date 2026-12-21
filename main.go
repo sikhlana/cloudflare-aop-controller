@@ -2,4 +2,12 @@
 // hostnames Gateway API routes serve.
 package main
 
-func main() {}
+import (
+	"go.saifmahmud.name/pkg/cli"
+
+	"go.saifmahmud.name/cloudflare-aop-controller/cmd"
+)
+
+func main() {
+	cli.Main(cmd.Root)
+}
