@@ -12,9 +12,9 @@
 
 ## 2. Operator config (internal/config)
 
-- [ ] 2.1 Write tests first for the keys, defaults and rules in design.md decision 11 and the operability spec's settings scenarios (missing cluster name, invalid name, renewal point not below lifetime, adopted re-check above resync, `CLOUDFLARE_AOP_CONTROLLER_TIMING_RESYNC_INTERVAL` over the file, no token in any error); verify they fail
-- [ ] 2.2 Implement `Config` (embedding `fx.Out`), `defaults()`, `Validate()` and `Provide` with configloader and configvalidator, and the `configtest` helpers, adding the dependencies this group first imports (pkg modules at design.md's versions) and AGENTS.md's Read-these-first row for `internal/config`; verify the 2.1 tests pass with `go test -run Config -v ./internal/config/...` and `go mod tidy` leaves no diff
-- [ ] 2.3 Write `docs/configuration.md` listing every key, its env name, default and rule, linked from README; verify each key in it exists in `Config` and each `Config` key appears in it
+- [x] 2.1 Write tests first for the keys, defaults and rules in design.md decision 11 and the operability spec's settings scenarios (missing cluster name, invalid name, renewal point not below lifetime, adopted re-check above resync, `CLOUDFLARE_AOP_CONTROLLER_TIMING_RESYNC_INTERVAL` over the file, no token in any error); verify they fail
+- [x] 2.2 Implement `Config` (embedding `fx.Out`), `defaults()`, `Validate()` and `Provide` with configloader and configvalidator, and the `configtest` helpers, adding the dependencies this group first imports (pkg modules at design.md's versions) and AGENTS.md's Read-these-first row for `internal/config`; verify the 2.1 tests pass with `go test -run Config -v ./internal/config/...` and `go mod tidy` leaves no diff
+- [x] 2.3 Write `docs/configuration.md` listing every key, its env name, default and rule, linked from README; verify each key in it exists in `Config` and each `Config` key appears in it
 
 ## 3. Application graph and commands (internal/app, cmd)
 
