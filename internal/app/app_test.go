@@ -53,14 +53,15 @@ func (b *lockedBuffer) messages(t *testing.T) []string {
 	return msgs
 }
 
-// TestInfrastructureInstallsLoggers builds the infrastructure tier with a logger writing JSON to a buffer, and checks
-// that controller-runtime's and klog's process-wide loggers write through it once the app is built.
-func TestInfrastructureInstallsLoggers(t *testing.T) {
+// TestProcessLoggers builds an app with the process-wide loggers and a logger writing JSON to a buffer, and checks
+// that controller-runtime's and klog's loggers write through it once the app is built.
+func TestProcessLoggers(t *testing.T) {
 	configtest.Isolate(t)
 
 	var out lockedBuffer
 
 	fxApp := fxtest.New(t,
+		app.ProcessLoggers(),
 		app.InfrastructureModules(),
 		fx.Supply(slog.New(slog.NewJSONHandler(&out, nil))),
 	)

@@ -24,11 +24,11 @@
 
 ## 4. Kubernetes side and the manager runner (internal/kube, internal/controller)
 
-- [ ] 4.1 Write the envtest harness under `tests/integration`: start kube-apiserver and etcd, install Gateway API's standard CRDs from the module directory, skip under `-short`; add the envtest binaries step to `ci.yaml`'s test job; verify a smoke test creates a Gateway and an HTTPRoute, locally and in the CI job definition (`actionlint` passes)
-- [ ] 4.2 Write tests first for the manager options (metrics and probe servers off, leader election ID and namespace, `ReleaseOnCancel`, graceful timeout, controller warm-up on, cache scoped by name for the CA Secret and bundle ConfigMap); verify they fail
-- [ ] 4.3 Implement `internal/kube` (rest config, scheme with Gateway API v1, manager, cache `ByObject`) and `controller.ProvideRunner()` returning `mgr.Start`, adding the dependencies this group first imports (controller-runtime, if 3.1 hasn't, and gateway-api at design.md's versions, and envtest's test-only imports); verify the 4.2 tests pass and `go mod tidy` leaves no diff
-- [ ] 4.4 Add the httphealth `cache` check over `WaitForCacheSync`; verify with envtest that `/readyz` answers 503 before sync and 200 after on both the leader and a standby, and 503 once the run is cancelled
-- [ ] 4.5 Verify with envtest that cancelling the run releases the lease (holder cleared) and the run returns nil, that a second replica takes the lease, and that a leader whose lease is taken from it (the Lease's holder overwritten) ends its run with an error and makes no further writes
+- [x] 4.1 Write the envtest harness under `tests/integration`: start kube-apiserver and etcd, install Gateway API's standard CRDs from the module directory, skip under `-short`; add the envtest binaries step to `ci.yaml`'s test job; verify a smoke test creates a Gateway and an HTTPRoute, locally and in the CI job definition (`actionlint` passes)
+- [x] 4.2 Write tests first for the manager options (metrics and probe servers off, leader election ID and namespace, `ReleaseOnCancel`, graceful timeout, controller warm-up on, cache scoped by name for the CA Secret and bundle ConfigMap); verify they fail
+- [x] 4.3 Implement `internal/kube` (rest config, scheme with Gateway API v1, manager, cache `ByObject`) and `controller.ProvideRunner()` returning `mgr.Start`, adding the dependencies this group first imports (controller-runtime, if 3.1 hasn't, and gateway-api at design.md's versions, and envtest's test-only imports); verify the 4.2 tests pass and `go mod tidy` leaves no diff
+- [x] 4.4 Add the httphealth `cache` check over `WaitForCacheSync`; verify with envtest that `/readyz` answers 503 before sync and 200 after on both the leader and a standby, and 503 once the run is cancelled
+- [x] 4.5 Verify with envtest that cancelling the run releases the lease (holder cleared) and the run returns nil, that a second replica takes the lease, and that a leader whose lease is taken from it (the Lease's holder overwritten) ends its run with an error and makes no further writes
 
 ## 5. Metrics server and instruments (internal/metrics, internal/app)
 

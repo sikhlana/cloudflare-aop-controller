@@ -13,12 +13,13 @@ import (
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/app"
 )
 
-// TestRunGraph resolves run's whole graph without running it, so a missing provider fails here rather than as a crash
-// at boot.
+// TestRunGraph resolves run's whole graph without running it, as app.New builds it, so a missing provider fails here
+// rather than as a crash at boot.
 func TestRunGraph(t *testing.T) {
 	err := fx.ValidateApp(
 		log.Module,
 		app.Config(""),
+		app.ProcessLoggers(),
 		app.Modules(),
 		cmd.RunRunners(),
 		fx.Invoke(fx.Annotate(func([]kernelrun.Runner) {}, fx.ParamTags(kernelrun.RunnerGroup))),

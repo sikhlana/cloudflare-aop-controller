@@ -15,9 +15,10 @@ ENVTEST_K8S_VERSION := 1.37.0
 # install also fetches the envtest binaries, so test finds them offline.
 install: envtest
 
-# Needs the network: downloads the binaries into setup-envtest's own store once.
+# Needs the network: downloads the binaries into setup-envtest's own store once, and prints their directory, which CI
+# exports as KUBEBUILDER_ASSETS (`make -s envtest`).
 envtest:
-	setup-envtest use $(ENVTEST_K8S_VERSION)
+	@setup-envtest use -p path $(ENVTEST_K8S_VERSION)
 
 # test resolves the binaries already fetched (-i never reaches the network) only when it runs.
 test: export KUBEBUILDER_ASSETS = $(shell setup-envtest use -i -p path $(ENVTEST_K8S_VERSION))

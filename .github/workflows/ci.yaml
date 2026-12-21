@@ -50,7 +50,10 @@ jobs:
       - name: Set Up Pinned Tools
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          install_args: go
+          install_args: go setup-envtest
+      # The integration tests run on envtest's kube-apiserver and etcd, at the version the Makefile pins.
+      - name: Fetch envtest Binaries
+        run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "${GITHUB_ENV}"
       - name: Run Go Tests
         run: go test -race -count=1 ./...
 
