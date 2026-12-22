@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # Only what this job runs; modernize is a local `make fix` tool.
           install_args: go golangci-lint
@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # helm for the chart test under tests/chart, which go test ./... runs too.
           install_args: go setup-envtest helm
@@ -70,7 +70,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           install_args: go
       # govulncheck is a tool directive in go.mod (`go get -tool golang.org/x/vuln/cmd/govulncheck`),
@@ -90,7 +90,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           install_args: go helm
       # Given the values with no default; the chart test checks what renders.
@@ -149,7 +149,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           install_args: goreleaser hadolint
       - name: Run goreleaser check
@@ -169,7 +169,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           install_args: actionlint
       # Reads .github/actionlint.yaml; the runner's preinstalled shellcheck checks the run scripts.
