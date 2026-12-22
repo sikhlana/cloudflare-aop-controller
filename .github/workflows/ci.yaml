@@ -1,0 +1,210 @@
+# Go repo CI: lint, test, vulnerability, image and secret scans, the Helm chart, the release config and workflow lint
+# on PRs and in the merge queue, with one aggregator check ("CI OK") for branch protection.
+# mise installs Go from .go-version and the tools from mise.toml, the versions make uses locally.
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  lint:
+    name: Lint Go Code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          # Only what this job runs; modernize is a local `make fix` tool.
+          install_args: go golangci-lint
+      - name: Run golangci-lint
+        run: golangci-lint run ./...
+
+  test:
+    name: Test Go Code
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          # helm for the chart test under tests/chart, which go test ./... runs too.
+          install_args: go setup-envtest helm
+      # The integration tests run on envtest's kube-apiserver and etcd, at the version the Makefile pins.
+      - name: Fetch envtest Binaries
+        run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "${GITHUB_ENV}"
+      - name: Run Go Tests
+        run: go test -race -count=1 ./...
+
+  vulncheck:
+    name: Scan for Vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go
+      # govulncheck is a tool directive in go.mod (`go get -tool golang.org/x/vuln/cmd/govulncheck`),
+      # so its version is pinned and bumped like any dependency.
+      - name: Run govulncheck
+        run: go tool govulncheck ./...
+
+  chart:
+    name: Check Helm Chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go helm
+      # Given the values with no default; the chart test checks what renders.
+      - name: Lint and Render Chart
+        run: |
+          required=(--set clusterName=ci --set caSecret.name=ci-ca --set trustBundle.name=ci-bundle
+            --set cloudflare.apiTokenSecret.name=ci-token)
+          helm lint --strict charts/cloudflare-aop-controller "${required[@]}"
+          helm template ci charts/cloudflare-aop-controller "${required[@]}" > /dev/null
+      - name: Run Chart Test
+        run: go test -count=1 ./tests/chart/...
+
+  image:
+    name: Build and Scan Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Read Go Version
+        id: go
+        run: echo "version=$(cat .go-version)" >> "${GITHUB_OUTPUT}"
+      # The source Dockerfile, for one platform, loaded locally so it can be scanned without pushing.
+      - name: Build for Scanning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          build-args: GO_VERSION=${{ steps.go.outputs.version }}
+          tags: local/scan:${{ github.sha }}
+      # Fixable critical and high vulnerabilities fail the run.
+      - name: Scan the Image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: local/scan:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  release-config:
+    name: Check Release Config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: goreleaser hadolint
+      - name: Run goreleaser check
+        run: goreleaser check
+      - name: Run hadolint
+        run: hadolint Dockerfile goreleaser.Dockerfile
+
+  actionlint:
+    name: Lint Workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: actionlint
+      # Reads .github/actionlint.yaml; the runner's preinstalled shellcheck checks the run scripts.
+      - name: Run actionlint
+        run: actionlint
+
+  secrets:
+    name: Scan for Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The gitleaks binary from its official image, over the whole history (the gitleaks Action needs a licence
+      # for orgs).
+      - name: Run gitleaks
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git --redact --verbose /repo
+
+  # The one check branch protection requires. Skipped jobs count as passing.
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [lint, test, vulncheck, chart, image, release-config, actionlint, secrets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail If Any Job Failed or Was Cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

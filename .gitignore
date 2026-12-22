@@ -19,6 +19,13 @@
 **/dist/
 **/build/
 **/out/
+
+# Go: go.work is committed, go.work.sum is local-only
+go.work.sum
+vendor/
+*.test
+*.out
+
 # Local agent files and secrets (ai-init-repo)
 CLAUDE.local.md
 AGENTS.local.md
@@ -27,3 +34,6 @@ AGENTS.local.md
 *.p12
 .envrc*
 !.envrc.example
+
+# The binary `go build .` leaves in the root.
+/cloudflare-aop-controller

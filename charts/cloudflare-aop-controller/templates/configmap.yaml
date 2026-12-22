@@ -1,0 +1,81 @@
+{{- $tokenKey := required "cloudflare.apiTokenSecret.key is required" .Values.cloudflare.apiTokenSecret.key }}
+{{- $tokenFile := printf "%s/%s" (include "cloudflare-aop-controller.tokenDir" .) $tokenKey }}
+{{- if and (not .Values.leaderElection.enabled) (gt (int .Values.replicaCount) 1) }}
+{{- fail "leaderElection.enabled=false makes every replica write: set replicaCount to 1" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cloudflare-aop-controller.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cloudflare-aop-controller.labels" . | nindent 4 }}
+data:
+  # The controller's config file, holding only the settings these values set; the controller defaults the rest. Its
+  # namespace comes from the downward API, in the Deployment's environment.
+  config.yaml: |
+    cluster_name: {{ required "clusterName is required" .Values.clusterName | quote }}
+    cloudflare:
+      api_token: {{ printf "file://%s" $tokenFile | quote }}
+      {{- with .Values.cloudflare.zones }}
+      zones: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.cloudflare.requestsPerSecond }}
+      requests_per_second: {{ . }}
+      {{- end }}
+    {{- with .Values.gateways.gatewayClasses }}
+    gateways:
+      gateway_classes: {{- toYaml . | nindent 8 }}
+    {{- end }}
+    ca_secret:
+      {{- with .Values.caSecret.namespace }}
+      namespace: {{ . | quote }}
+      {{- end }}
+      name: {{ required "caSecret.name is required" .Values.caSecret.name | quote }}
+    trust_bundle:
+      {{- with .Values.trustBundle.namespace }}
+      namespace: {{ . | quote }}
+      {{- end }}
+      name: {{ required "trustBundle.name is required" .Values.trustBundle.name | quote }}
+      {{- with .Values.trustBundle.key }}
+      key: {{ . | quote }}
+      {{- end }}
+    record:
+      name: {{ include "cloudflare-aop-controller.recordName" . | quote }}
+    leader_election:
+      enabled: {{ .Values.leaderElection.enabled }}
+      id: {{ include "cloudflare-aop-controller.leaseID" . | quote }}
+    {{- if or .Values.timing.resyncInterval .Values.timing.adoptedRecheckInterval }}
+    timing:
+      {{- with .Values.timing.resyncInterval }}
+      resync_interval: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.timing.adoptedRecheckInterval }}
+      adopted_recheck_interval: {{ . | quote }}
+      {{- end }}
+    {{- end }}
+    {{- if or .Values.leaves.lifetime .Values.leaves.renewBefore }}
+    leaves:
+      {{- with .Values.leaves.lifetime }}
+      lifetime: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.leaves.renewBefore }}
+      renew_before: {{ . | quote }}
+      {{- end }}
+    {{- end }}
+    metrics:
+      {{- include "cloudflare-aop-controller.listener" .Values.metrics | nindent 6 }}
+    health:
+      {{- include "cloudflare-aop-controller.listener" .Values.health | nindent 6 }}
+    {{- if or .Values.telemetry.endpoint .Values.telemetry.headers .Values.telemetry.tls }}
+    telemetry:
+      {{- with .Values.telemetry.endpoint }}
+      endpoint: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.telemetry.headers }}
+      headers: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.telemetry.tls }}
+      tls: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}

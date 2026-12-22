@@ -1,0 +1,72 @@
+# Releases: `goreleaser release --clean` in .github/workflows/release.yaml on a v* tag. docs/releasing.md says what it
+# publishes and how to verify it; a snapshot (`goreleaser release --snapshot --clean`) builds everything locally.
+version: 2
+
+project_name: cloudflare-aop-controller
+
+builds:
+  - id: controller
+    main: .
+    binary: cloudflare-aop-controller
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X go.saifmahmud.name/pkg/cli.Version={{ .Tag }}
+      - -X go.saifmahmud.name/pkg/cli.Revision={{ .FullCommit }}
+      - -X go.saifmahmud.name/pkg/cli.Time={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: controller
+    formats: [tar.gz]
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+# One multi-arch image, tagged with the release tag (v0.1.0), which the chart's default image tag, v<appVersion>,
+# names. Built and pushed with buildx, with an SBOM attached; a snapshot builds one image per platform instead.
+dockers_v2:
+  - id: controller
+    ids: [controller]
+    dockerfile: goreleaser.Dockerfile
+    images: [ghcr.io/sikhlana/cloudflare-aop-controller]
+    tags: ["{{ .Tag }}"]
+    platforms: [linux/amd64, linux/arm64]
+    sbom: true
+    labels:
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.source: https://github.com/sikhlana/cloudflare-aop-controller
+      org.opencontainers.image.licenses: MIT
+    annotations:
+      index,manifest:org.opencontainers.image.source: https://github.com/sikhlana/cloudflare-aop-controller
+      index,manifest:org.opencontainers.image.licenses: MIT
+
+# Keyless: cosign signs with the release workflow's GitHub OIDC identity, recorded in Sigstore's transparency log.
+docker_signs:
+  - artifacts: ""
+    cmd: cosign
+    args: ["sign", "${artifact}@${digest}", "--yes"]
+    output: true
+
+signs:
+  - id: checksums
+    artifacts: checksum
+    cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+    output: true
+
+release:
+  github:
+    owner: sikhlana
+    name: cloudflare-aop-controller
+
+changelog:
+  use: github

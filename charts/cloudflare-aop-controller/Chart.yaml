@@ -1,0 +1,14 @@
+apiVersion: v2
+name: cloudflare-aop-controller
+description: Keeps Cloudflare per-hostname Authenticated Origin Pulls in step with the hostnames Gateway API routes serve.
+type: application
+# The release workflow packages the chart with its tag's version for both, and the image tag defaults to v<appVersion>.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/sikhlana/cloudflare-aop-controller
+sources:
+  - https://github.com/sikhlana/cloudflare-aop-controller
+keywords:
+  - cloudflare
+  - gateway-api
+  - authenticated-origin-pulls

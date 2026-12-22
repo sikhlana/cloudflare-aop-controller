@@ -1,0 +1,60 @@
+{{- $fullname := include "cloudflare-aop-controller.fullname" . }}
+{{- $caNamespace := include "cloudflare-aop-controller.caSecretNamespace" . }}
+{{- $bundleNamespace := include "cloudflare-aop-controller.trustBundleNamespace" . }}
+# The controller's lease and record, in its namespace. Creating a ConfigMap can't be limited by name; the record is
+# read and updated by name only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cloudflare-aop-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ include "cloudflare-aop-controller.recordName" . | quote }}]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+{{- include "cloudflare-aop-controller.roleBinding" (dict "ctx" . "name" $fullname "namespace" .Release.Namespace) }}
+---
+# The CA Secret, by name only. The API server honours resourceNames for list and watch requests carrying a matching
+# metadata.name field selector, as the controller's cache sends.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-ca-secret
+  namespace: {{ $caNamespace }}
+  labels:
+    {{- include "cloudflare-aop-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ required "caSecret.name is required" .Values.caSecret.name | quote }}]
+    verbs: [get, list, watch]
+---
+{{- $caBinding := printf "%s-ca-secret" $fullname }}
+{{- include "cloudflare-aop-controller.roleBinding" (dict "ctx" . "name" $caBinding "namespace" $caNamespace) }}
+---
+# The trust bundle ConfigMap, by name only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-trust-bundle
+  namespace: {{ $bundleNamespace }}
+  labels:
+    {{- include "cloudflare-aop-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ required "trustBundle.name is required" .Values.trustBundle.name | quote }}]
+    verbs: [get, list, watch]
+---
+{{- $bundleBinding := printf "%s-trust-bundle" $fullname }}
+{{- include "cloudflare-aop-controller.roleBinding" (dict "ctx" . "name" $bundleBinding "namespace" $bundleNamespace) }}

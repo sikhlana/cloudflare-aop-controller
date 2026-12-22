@@ -1,0 +1,72 @@
+# Spec Delta
+
+## Purpose
+
+Packages the controller for operators: a signed multi-arch container image and a Helm chart, both published to GHCR from version tags only. Carried today by cloudflare-aop-controller's image and chart.
+
+## ADDED Requirements
+
+### Requirement: The image runs on amd64 and arm64 as non-root
+A release SHALL build the image for linux/amd64 and linux/arm64 on a distroless static base, running as a non-root user, with the binary as its entrypoint and `run` as its default command.
+
+#### Scenario: Snapshot build
+- **WHEN** goreleaser builds a snapshot from a clean checkout
+- **THEN** it produces an image for each of linux/amd64 and linux/arm64 whose user is non-root and whose default command is `run`
+
+### Requirement: Released images are signed and attested
+Every image a release pushes SHALL be signed keylessly with the release workflow's GitHub OIDC identity and carry SBOM and build-provenance attestations.
+
+#### Scenario: Release configuration
+- **WHEN** `goreleaser check` runs on the repository's configuration
+- **THEN** it passes, and the configuration signs every pushed image keylessly and generates an SBOM for it
+
+#### Scenario: Provenance step
+- **WHEN** the release workflow is inspected
+- **THEN** it attests build provenance for every image digest goreleaser pushed, with `id-token: write` and `attestations: write` granted to that job only
+
+### Requirement: Only version tags publish
+Images and charts SHALL be published only by the release workflow on a tag of the form `v<semver>`; pull requests and branch pushes SHALL publish nothing.
+
+#### Scenario: Workflow permissions
+- **WHEN** the repository's workflows are inspected
+- **THEN** only the release workflow grants `packages: write`, and it runs only on tags matching `v*`
+
+### Requirement: The chart is published as a signed OCI artifact
+A release SHALL push the Helm chart to `oci://ghcr.io/sikhlana/charts/cloudflare-aop-controller` with the chart version and app version equal to the release version, and sign it keylessly with the workflow's OIDC identity.
+
+#### Scenario: Chart versions
+- **WHEN** `helm template` renders the chart packaged for release `v0.1.0`
+- **THEN** the chart version and app version are `0.1.0`, and the Deployment's image tag defaults to `v0.1.0`
+
+### Requirement: Every operator setting is a chart value
+The chart SHALL expose every operator setting as a value and pass it to the controller, and SHALL read the API token from an existing Secret mounted as a file rather than from a plain value.
+
+#### Scenario: Setting a value
+- **WHEN** `helm template` renders the chart with `clusterName=eu-1` and a resync interval of 5m
+- **THEN** the rendered controller config carries `eu-1` and 5m
+
+#### Scenario: Token reference
+- **WHEN** `helm template` renders the chart with the token Secret `cloudflare-token`
+- **THEN** that Secret is mounted as a file and the controller's token setting is a `file:` URI pointing at it, and no rendered object contains a token value
+
+### Requirement: The chart grants least privilege
+The chart's RBAC SHALL allow reading Gateways, GatewayClasses, HTTPRoutes, GRPCRoutes and Namespaces, creating Events in any namespace, managing its own lease and record ConfigMap in its namespace, and reading only the named CA Secret and bundle ConfigMap; it SHALL grant no other access to Secrets.
+
+#### Scenario: Rendered RBAC
+- **WHEN** `helm template` renders the chart with defaults
+- **THEN** no rule grants access to Secrets other than the CA Secret by name, and no rule grants write access to Gateways, routes or Namespaces
+
+#### Scenario: Events on routes in other namespaces
+- **WHEN** `helm template` renders the chart with defaults
+- **THEN** a cluster-wide rule allows creating and patching Events, so Events on routes and Gateways outside the controller's namespace are allowed
+
+### Requirement: The chart wires probes, metrics and shutdown
+The chart's Deployment SHALL point liveness at `/healthz` and readiness at `/readyz` on the health port, expose the metrics port, and give the pod a termination grace period longer than the controller's shutdown.
+
+#### Scenario: Rendered Deployment
+- **WHEN** `helm template` renders the chart with defaults
+- **THEN** the container has a liveness probe on `/healthz` and a readiness probe on `/readyz` at port 9090, a port 8090 named for metrics, and a termination grace period of at least 30 seconds
+
+#### Scenario: Chart passes lint
+- **WHEN** `helm lint` runs on the chart
+- **THEN** it reports no errors

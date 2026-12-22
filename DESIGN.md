@@ -64,7 +64,7 @@ That last part is a reconcile loop, so it belongs in a controller.
   - A wildcard hostname can't be linked. The controller reports it and skips it.
   - Routes the Gateway hasn't accepted are ignored, so the linked set follows what the origin actually serves.
   - Only the Gateway's own listeners count. Routes attached through a ListenerSet (Gateway API's Standard channel since v1.5) aren't followed yet, so their hostnames aren't linked.
-- **Zones:** each hostname goes to the zone with the longest matching suffix among the zones the API token can list. An optional allowlist narrows that. A hostname with no zone is reported and skipped. A zone removed from the allowlist is left as it is: the controller stops reading and writing there, its links and leaves keep working until the leaves expire, and it reports the zone once. Clearing it is the cleanup command's job (see [Uninstall](#uninstall)).
+- **Zones:** each hostname goes to the zone with the longest matching suffix among the zones the API token can list, resolved against the last complete listing, which the leader refreshes every resync; before the first, nothing resolves and nothing is reported as zoneless. An optional allowlist narrows which zones are managed: a hostname whose owning zone is outside it is skipped and reported, never assigned to a shorter suffix the allowlist holds. A hostname with no zone is reported and skipped. A zone removed from the allowlist is left as it is: the controller stops reading and writing there, its links and leaves keep working until the leaves expire, and it reports the zone once. Clearing it is the cleanup command's job (see [Uninstall](#uninstall)).
 - **CA:** a `kubernetes.io/tls` Secret holding the cluster's CA certificate and key. The controller watches it; when it changes, every leaf the previous CA signed is replaced (see [CA changes](#ca-changes)).
 - **Trusted siblings:** a bundle of the CA certificates of every cluster that may serve the same hostnames, this cluster's current and previous CAs included, read from a ConfigMap key (default `ca.crt`) that the controller watches. It's normally the same bundle the origins trust.
 - **Cluster name:** a name for this cluster, such as `eu-1`, unique among the clusters that share a zone and unchanged across CA changes. Every leaf carries it (see [Leaves](#leaves)).
@@ -73,8 +73,8 @@ That last part is a reconcile loop, so it belongs in a controller.
 
 - **Shards:** one leaf per zone per shard of up to 100 hostnames, Cloudflare's limit for one certificate.
   - A hostname keeps its shard while it stays desired.
-  - New hostnames fill the first shard with room, and a new shard starts when all are full.
-  - An empty shard's leaf is deleted.
+  - New hostnames go to the first own leaf in the zone that isn't stale and has room, and a new leaf is uploaded only when every such leaf is full, so a CA change never puts a new hostname on a leaf about to be replaced.
+  - Any own leaf nothing links to is deleted, which also trims a duplicate left by an upload that timed out after succeeding. A rotation's target is kept, even before anything links to it.
   - A zone holds at most 10 hostname certificates, across every cluster. When a new shard needs a slot and none is free, its hostnames stay unlinked and pending, and the controller reports it; nothing is deleted to make room. Siblings' shards, plus one rotation each, must fit in 10.
 - **Shape:** signed directly by the CA, marked as an end-entity certificate (not a CA), for client authentication, with an RSA-2048 key and the subject `O=cloudflare-aop-controller, CN=<cluster name>`. It's short-lived and renewed well before it expires.
 - **No secrets in Kubernetes:** the leaf's private key only goes from memory to Cloudflare. Cloudflare is the source of truth for what's uploaded: after a restart, the controller lists each zone's hostname certificates, whose PEM the list returns, and picks out its own by ownership.
@@ -83,7 +83,7 @@ That last part is a reconcile loop, so it belongs in a controller.
   - The signature check keeps a certificate that only claims the name, signed by a CA the origins don't trust, from ever being voided or deleted as this cluster's.
   - An owned leaf the current CA didn't sign is stale and is replaced (see [CA changes](#ca-changes)).
   - Changing the cluster name orphans the existing leaves: their hostnames are claimed at half the renewal point (see [Links](#links)), but nothing deletes the certificates.
-- **Rotation:** upload the new leaf, repoint every hostname linked to the old one, wait for the links to go active, then delete the old leaf. After a restart, a new leaf already uploaded is reused rather than uploaded again.
+- **Rotation:** move every hostname linked to the old leaf to a current own leaf with room, uploading one only when none has room, wait for the links to go active, then delete the old leaf. After a restart, a new leaf already uploaded is reused rather than uploaded again.
 
 ### CA changes
 
@@ -94,19 +94,19 @@ The operator's PKI rotates a cluster's CA in three stages: the new CA joins ever
   - One rotation per zone at a time: each needs a free certificate slot, and Cloudflare allows 10 hostname certificates per zone. Zones proceed in parallel within the client-side rate limit.
   - Old leaves stay owned and linked until they're replaced, so nothing breaks while it runs.
 - **How long until no hostname is linked to a leaf the previous CA signed:** it starts when the leader sees the Secret change, within seconds through its watch, or when a replica starts if none was running. Each old leaf with h linked hostnames takes one upload, h repoints, the wait for its links to go active, h status reads and one delete. Leaves in a zone go one after another; zones overlap but share the rate limit. With single-hostname writes (open question 7), n hostnames on old leaves take about 2n ÷ rate seconds of calls, plus one activation wait per old leaf in the busiest zone. One zone with 250 hostnames on 3 old leaves, at 1 request per second and a 5-minute activation (open question 10), takes about 8 minutes of calls and 15 of waiting: roughly 25 minutes.
-- **What the PKI waits on before retiring the old CA:** a condition, not a timer. No hostname certificate the old CA issued is listed in any zone the controller manages, counting those pending deletion. Cloudflare's list returns each certificate's PEM, so the check verifies each against the old CA; the controller's metric of leaves the current CA didn't sign shows the same. Use the estimate only as the alert deadline. The condition means no hostname is linked to such a leaf, because the rotation deletes a leaf only after repointing its links and Cloudflare requires a certificate's links to be voided before it's deleted (open question 11).
+- **What the PKI waits on before retiring the old CA:** a condition, not a timer. No hostname certificate the old CA issued is listed in any zone the controller manages, counting those pending deletion but not those listed as deleted, a status Cloudflare never moves on from. Cloudflare's list returns each certificate's PEM, so the check verifies each against the old CA; the controller's metric of leaves the current CA didn't sign shows the same. Use the estimate only as the alert deadline. The condition means no hostname is linked to such a leaf, because the rotation deletes a leaf only after repointing its links and Cloudflare requires a certificate's links to be voided before it's deleted (open question 11).
 - **It can stall:** only if the record of linked hostnames is lost (see [Links](#links)). A hostname the controller no longer serves, still linked to an old leaf, then can't be found, so that leaf and the old CA stay. Retiring the CA early makes origins refuse every hostname still linked to its leaves until the controller claims them.
 
 ### Links
 
 - **Desired hostnames:** each one is linked to its shard's leaf and enabled, one hostname per write until open question 7 is settled.
 - **Several clusters, one hostname:** Cloudflare links a hostname to one certificate only. Before writing, the controller reads the current link, which includes the linked certificate:
-  - **Own:** it points at one of this cluster's leaves, so the leaf's lifecycle applies: kept while fresh, moved by a rotation.
-  - **Adopt:** it points at an active sibling leaf that verifies against the trusted-siblings bundle and stays valid for more than half this controller's renewal point, so leave it. Every sibling's origin trusts every sibling's CA, so whichever cluster linked it first serves all of them.
-  - **Claim:** the hostname is unlinked or disabled, or it points at a certificate outside the bundle, or at a sibling leaf that's expired or has less than half this controller's renewal point left, so link it to this cluster's leaf.
+  - **Own:** it points at one of this cluster's leaves, so the leaf's lifecycle applies: kept while fresh and active or still deploying, moved by a rotation once stale. An own link that failed to deploy or is being removed is written again, to the shard's current leaf or, mid-rotation, to the rotation's target.
+  - **Adopt:** it points at a sibling leaf that verifies against the trusted-siblings bundle and stays valid for more than half this controller's renewal point, and the link is active or still deploying (initializing or pending deployment), so leave it. Every sibling's origin trusts every sibling's CA, so whichever cluster linked it first serves all of them.
+  - **Claim:** the hostname is unlinked or disabled, or it points at a certificate outside the bundle, or at a sibling leaf that's expired or has less than half this controller's renewal point left, or its link to a sibling leaf failed to deploy or is being removed (deployment timed out, pending deletion, deleted, deletion timed out), so link it to this cluster's leaf.
   - Adopting is what stops clusters from overwriting each other in a loop. Claiming a stale leaf doesn't start one: every sibling adopts the fresh leaf that replaces it.
   - Freshness keeps an orphaned leaf from expiring while linked: a sibling that stopped running, or whose rotation is stuck, loses its shared hostnames to the first sibling still serving them, days before its leaves expire. Half the renewal point leaves the owner the first half of its renewal window, so siblings don't race a healthy owner's rotation. Keep the renewal point the same on every sibling, or the most eager one ends up holding every shared hostname.
-- **Record:** Cloudflare can't list a zone's links, so the leader keeps a ConfigMap in its own namespace naming, per zone, every hostname it has linked or is about to link. A hostname is recorded before it's linked and forgotten after it's voided, so the record never misses a link. Cloudflare stays the truth for where each link points; the controller reads it before acting. After a restart, recorded hostnames that are no longer desired are read and, if owned, voided. Losing the record loses only that list.
+- **Record:** Cloudflare can't list a zone's links, so the leader keeps a ConfigMap in its own namespace naming, per zone, every hostname it has linked or is about to link. A hostname is recorded before it's linked and forgotten after it's voided, so the record never misses a link. Cloudflare stays the truth for where each link points; the controller reads it before acting. Whenever a replica becomes leader, after a restart or a failover, it loads the record and resyncs in full: recorded hostnames that are no longer desired are read and, if owned and still undesired after one adopted re-check interval, voided. Losing the record loses only that list.
 - **Removal:** when a hostname has stayed undesired for one adopted re-check interval and its link points at this cluster's leaf, the controller voids the link (sets enabled to null; false would also block zone-level AOP for the hostname) and forgets it. The wait keeps a route that's deleted and recreated, as GitOps tools and Helm do, from losing its link for the activation time.
   - A sibling still serving the hostname sees it unlinked when it next re-reads it, and claims it.
   - Siblings re-read the links they adopted every adopted re-check interval (default 1 minute), more often than the full resync, because those are the links another cluster may void. The client-side rate limit paces the re-reads; when it can't fit them in, the cycle stretches and a metric shows it.
@@ -116,8 +116,8 @@ The operator's PKI rotates a cluster's CA in three stages: the new CA joins ever
 
 ### Status and observability
 
-- **Events** on the Gateway or route for hostnames that can't be linked (wildcard, no zone), CA problems, Cloudflare errors and expired sibling certificates, and on a route once all its hostnames are linked and active.
-- **Metrics** per zone: hostnames desired, linked and pending; leaves, their expiry and how many the current CA didn't sign; expired sibling certificates; API calls and errors; reconcile duration.
+- **Events** on the route for hostnames that can't be linked (wildcard, no zone, zone outside the allowlist), and once all its hostnames are linked and active; on the opted-in Gateways for CA problems, a missing or unreadable trust bundle, Cloudflare errors, a full zone and expired sibling certificates.
+- **Metrics** per zone: hostnames desired, linked and pending; own leaves, the earliest expiry among them and how many the current CA didn't sign; expired sibling certificates; API calls and errors; reconcile duration; the adopted re-check cycle length.
 - **Logs** for decisions someone would act on: a claim, a void, a rotation, a refused write. Not for every reconcile.
 
 ### Failure modes
@@ -129,10 +129,13 @@ The operator's PKI rotates a cluster's CA in three stages: the new CA joins ever
 | CA Secret missing or invalid | mint nothing; existing uploads keep working until they expire; report |
 | Token lacks a permission | report the zone; no partial clean-up |
 | Hostname without a zone, or wildcard | skip and report |
+| Zone listing fails, or fails part-way through its pages | keep resolving against the last complete list and retry at the next resync; before the first complete list, resolve nothing and report no hostname as zoneless |
 | Two replicas running | leader election; only the leader writes |
 | CA Secret changes | replace every owned leaf the new CA didn't sign at once, one rotation per zone; old leaves stay linked until replaced |
 | Restart during a CA change | old leaves are still owned (name and bundle), so the rotation resumes, reusing a new leaf already uploaded |
+| Trust bundle missing, unreadable or holding no certificate | no Cloudflare writes at all, so nothing is rotated or deleted; metrics keep their last values; report once until it changes; work starts once it's readable |
 | CA Secret switches to a CA the trusted-siblings bundle doesn't hold | mint nothing with it; existing leaves keep working until they expire; report |
+| CA expires within the renewal point | keep linking new hostnames on leaves capped at the CA's expiry; rotate for time only when a new leaf would outlive the old; report the expiring CA |
 | A leaf naming this cluster verifies against no CA in the bundle (its CA retired too early) | not owned, so never voided or deleted; claim its desired hostnames at once, since origins refuse it; report it |
 | Linked sibling leaf expired or within half the renewal point (sibling stopped, or its rotation is stuck) | claim the hostname; never adopt it |
 | No free certificate slot for a new shard | its hostnames stay unlinked and pending; report; nothing is deleted to make room |
@@ -183,18 +186,19 @@ Two clusters, `eu-1` and `us-1`, behind Cloudflare in the zone `example.com`:
   - operator config through `config/configloader` and `config/configvalidator`;
   - `log` and `telemetry`, and probes through `http/httphealth`.
 - **Kubernetes side:** `sigs.k8s.io/controller-runtime` for watches, caches and leader election, with the `sigs.k8s.io/gateway-api` types.
+- **Metrics:** a `http/httpserver` server on port 8090 serves controller-runtime's Prometheus registry with `prometheus/client_golang`'s `promhttp`; the controller's own instruments use the OpenTelemetry API, exported onto that registry by OpenTelemetry's Prometheus exporter. controller-runtime's own metrics and probe servers are off.
 - **Cloudflare side:** Cloudflare's official Go SDK, for hostname certificates and hostname links.
 - **Certificates:** the standard library's `crypto/x509` mints leaves and checks signatures.
 - **Release:** goreleaser builds a signed multi-arch image for GHCR and publishes the Helm chart to GHCR as an OCI artifact.
 
 ## Open questions
 
-Questions 1, 7, 10 and 11 need a live check against a test zone. It runs before the controller manages a real zone: upload RSA and ECDSA test leaves, write two hostnames in one request, void one with null, try to delete a linked certificate, time activation, then clean up.
+Questions 1, 7, 10 and 11 need a live check against a test zone. It runs before the controller manages a real zone: upload RSA and ECDSA test leaves, write two hostnames in one request, void one with null, try to delete a linked certificate, time activation, read a hostname that was never linked and one that was voided, try to delete a certificate whose only link was voided, then clean up. [docs/operations.md](docs/operations.md) lists the steps.
 
 1. Key type. Answered: RSA-2048 for now, the only key type Cloudflare's AOP docs show besides ML-DSA. Whether Cloudflare accepts ECDSA still needs a live check.
 2. Removal gap. Answered: see [Links](#links), Removal.
 3. New-hostname gap. Answered: report only. External DNS's only per-route hold, setting `external-dns.kubernetes.io/controller` to another value, drops the whole route from its sources, which under `--policy=sync` deletes the records of a route that's only gaining a hostname. `--annotation-filter` applies to a whole External DNS deployment, so every route it serves would need the annotation. A DNS gate can come later.
-4. Manager inside pkg's kernel. Answered: Manager.Start runs as a kernelrun runner. It blocks until its context ends and returns an error when the lease is lost, which ends the run and restarts the pod. controller-runtime's own metrics and probe servers are off; probes come from httphealth with a cache-sync check. The metrics plan is in the scaffold change.
+4. Manager inside pkg's kernel. Answered: Manager.Start runs as a kernelrun runner. It blocks until its context ends and returns an error when the lease is lost, which ends the run and restarts the pod. controller-runtime's own metrics and probe servers are off; probes come from httphealth with a cache-sync check. The metrics plan is in the bootstrap-controller change.
 5. Status surface. Answered: Events and metrics. Routes belong to other teams, so the controller writes no annotations on them. A status CRD can come later if Events, which Kubernetes keeps for about an hour, prove too short-lived.
 6. Uninstall. Answered: see [Uninstall](#uninstall).
 7. Does a write of the hostname links touch only the hostnames it lists? It needs checking against the API before the controller relies on it.
