@@ -1,0 +1,98 @@
+# Release on a v<semver> tag: goreleaser builds the linux amd64 and arm64 binaries and the multi-arch image, pushes the
+# image to GHCR with an SBOM, signs it and the checksums keylessly with this workflow's GitHub OIDC identity and
+# publishes the GitHub release; the image's build provenance is attested; then the chart is packaged at the tag's
+# version, pushed to GHCR as an OCI artifact and signed the same way. The only workflow that publishes anything, and
+# the only one granted packages: write. docs/releasing.md says how to cut a release and verify what it published.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+# Releases change state: one per tag, never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+  IMAGE: ghcr.io/sikhlana/cloudflare-aop-controller
+  CHARTS: oci://ghcr.io/sikhlana/charts
+
+jobs:
+  release:
+    name: Release Image and Chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      # The GitHub release and its assets.
+      contents: write
+      # The image and the chart on GHCR.
+      packages: write
+      # Keyless signing and the provenance attestation, with this workflow's OIDC identity.
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # goreleaser reads the tags for the version and the changelog.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go goreleaser cosign helm
+      - name: Set Up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log In to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Run goreleaser
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: goreleaser release --clean
+      # The multi-arch image's digest, from goreleaser's record of what it pushed: exactly one.
+      - name: Find the Image Digest
+        id: image
+        run: |
+          digests="$(jq -r '[.[] | select(.type == "Docker Image" and .extra.Digest != null) | .extra.Digest]
+            | unique | .[]' dist/artifacts.json)"
+          if [ "$(printf '%s\n' "${digests}" | grep -c .)" -ne 1 ]; then
+            echo "expected one pushed image digest, found: ${digests}" >&2
+            exit 1
+          fi
+          echo "digest=${digests}" >> "${GITHUB_OUTPUT}"
+      - name: Attest Image Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+
+      # Chart version and app version are the tag without its v, so the chart's default image tag is the tag itself.
+      - name: Package Chart
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          helm package charts/cloudflare-aop-controller --version "${version}" --app-version "${version}" \
+            --destination dist/chart
+      - name: Push and Sign Chart
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          printf '%s' "${REGISTRY_TOKEN}" | helm registry login ghcr.io --username "${REGISTRY_USER}" --password-stdin
+          helm push "dist/chart/cloudflare-aop-controller-${version}.tgz" "${CHARTS}" | tee dist/chart/push.log
+          digest="$(sed -n 's/^Digest: //p' dist/chart/push.log)"
+          if [ -z "${digest}" ]; then
+            echo "helm push printed no digest" >&2
+            exit 1
+          fi
+          cosign sign --yes "${CHARTS#oci://}/cloudflare-aop-controller@${digest}"

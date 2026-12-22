@@ -49,4 +49,4 @@ gateways:
 The token is read from the Secret as a file and re-read when you update the Secret, with no restart. The chart also sets the replicas (two by default: one leads, one stands by), the image, resources and scheduling.
 
 ## Develop
-See [docs/development.md](docs/development.md) to build and test it.
+See [docs/development.md](docs/development.md) to build and test it, and [docs/releasing.md](docs/releasing.md) to cut a release and verify what it publishes.

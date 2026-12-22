@@ -33,7 +33,7 @@ direnv exec . make test
 
 ## Make targets
 
-Only `install`, `tidy` and `vulncheck` reach the network; everything else runs offline against what they fetched.
+Only `install`, `tidy`, `vulncheck` and `image` reach the network; everything else runs offline against what they fetched.
 
 | Target | Does |
 |--------|------|
@@ -46,6 +46,7 @@ Only `install`, `tidy` and `vulncheck` reach the network; everything else runs o
 | make test | Runs every test, the envtest integration tests and the chart test included |
 | make test-short | Runs the tests without the integration tests |
 | make vulncheck | Runs govulncheck against the Go vulnerability database |
+| make image | Builds the container image from source with the Dockerfile, tagged `cloudflare-aop-controller`; needs Docker and the network for the build image and modules |
 
 Before you open a pull request: `make fix`, `make lint`, `make generate` (no diff), `make test`, `make test-short`, `make vulncheck`, and `make tidy` (no diff).
 

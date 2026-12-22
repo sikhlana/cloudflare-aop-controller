@@ -17,9 +17,10 @@ A Kubernetes controller that keeps Cloudflare per-hostname Authenticated Origin 
 
 Tools run on the host, pinned by mise (`mise install` once); run make through direnv (`direnv exec . make <target>`). docs/development.md has the details, envtest included.
 
-- `make install` / `make tidy`: fetch modules and the envtest binaries (with `make vulncheck`, the only steps with network)
+- `make install` / `make tidy`: fetch modules and the envtest binaries (with `make vulncheck` and `make image`, the only steps with network)
 - `make generate`: regenerate mocks
 - `make fix`, then `make lint`
 - `make build`, `make test`, `make test-short`
 - `make vulncheck`
+- `make image`: the container image from source (needs Docker)
 - `helm lint --strict charts/cloudflare-aop-controller`; `make test` runs the chart test (tests/chart) too
