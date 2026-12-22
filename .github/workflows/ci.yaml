@@ -1,5 +1,5 @@
-# Go repo CI: lint, test, vulnerability and secret scans and workflow lint on PRs and in the merge queue, with one
-# aggregator check ("CI OK") for branch protection.
+# Go repo CI: lint, test, vulnerability and secret scans, the Helm chart and workflow lint on PRs and in the merge
+# queue, with one aggregator check ("CI OK") for branch protection.
 # mise installs Go from .go-version and the tools from mise.toml, the versions make uses locally.
 name: CI
 
@@ -50,7 +50,8 @@ jobs:
       - name: Set Up Pinned Tools
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          install_args: go setup-envtest
+          # helm for the chart test under tests/chart, which go test ./... runs too.
+          install_args: go setup-envtest helm
       # The integration tests run on envtest's kube-apiserver and etcd, at the version the Makefile pins.
       - name: Fetch envtest Binaries
         run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "${GITHUB_ENV}"
@@ -76,6 +77,31 @@ jobs:
       # so its version is pinned and bumped like any dependency.
       - name: Run govulncheck
         run: go tool govulncheck ./...
+
+  chart:
+    name: Check Helm Chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go helm
+      # Given the values with no default; the chart test checks what renders.
+      - name: Lint and Render Chart
+        run: |
+          required=(--set clusterName=ci --set caSecret.name=ci-ca --set trustBundle.name=ci-bundle
+            --set cloudflare.apiTokenSecret.name=ci-token)
+          helm lint --strict charts/cloudflare-aop-controller "${required[@]}"
+          helm template ci charts/cloudflare-aop-controller "${required[@]}" > /dev/null
+      - name: Run Chart Test
+        run: go test -count=1 ./tests/chart/...
 
   actionlint:
     name: Lint Workflows
@@ -120,7 +146,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, vulncheck, actionlint, secrets]
+    needs: [lint, test, vulncheck, chart, actionlint, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -43,7 +43,7 @@ Only `install`, `tidy` and `vulncheck` reach the network; everything else runs o
 | make fix | Runs modernize -fix, then golangci-lint run --fix |
 | make lint | Runs golangci-lint with no fixes, as CI does |
 | make build | Compiles every package |
-| make test | Runs every test, the envtest integration tests included |
+| make test | Runs every test, the envtest integration tests and the chart test included |
 | make test-short | Runs the tests without the integration tests |
 | make vulncheck | Runs govulncheck against the Go vulnerability database |
 
@@ -64,3 +64,12 @@ setup-envtest list -i
 ```
 
 When controller-runtime moves to a new minor, move setup-envtest in `mise.toml` with it, and `ENVTEST_K8S_VERSION` to the Kubernetes minor it builds against, then run `make install`.
+
+## Helm chart
+
+The chart lives in `charts/cloudflare-aop-controller`. `tests/chart` renders it with the helm mise pins and checks what it renders against the release-distribution spec: settings reaching the controller's config, the token Secret mounted as a file, the RBAC, probes, ports and the image tag. `make test` and `make test-short` run it, so they need helm; CI also lints and renders the chart in its own job.
+
+```sh
+helm lint --strict charts/cloudflare-aop-controller
+go test ./tests/chart/...
+```

@@ -79,9 +79,9 @@
 
 ## 12. Helm chart (charts/cloudflare-aop-controller)
 
-- [ ] 12.1 Write a chart test first under `tests/chart` that runs `helm template` and checks the release-distribution scenarios: values reach the config; the token is mounted as a file with no token value; RBAC with no Secret access beyond the CA Secret by name, no Gateway, route or Namespace writes, cluster-wide create and patch on Events, Namespace reads, and the record limited by name for get and update; probes; ports; grace period; the image tag `v` plus the app version; verify it fails
-- [ ] 12.2 Write the chart (Deployment running `run`, ServiceAccount, ClusterRole, Roles, bindings, metrics Service, config ConfigMap from values, downward-API namespace) and add a CI job running `helm lint`, `helm template` and the chart test, and AGENTS.md's Read-these-first row for the chart; verify `helm lint` passes, the 12.1 test passes and `actionlint` passes
-- [ ] 12.3 Write README.md's install and configure sections for the chart (no `go install` until the vanity entry exists); verify the documented `helm install` renders with `helm template`
+- [x] 12.1 Write a chart test first under `tests/chart` that runs `helm template` and checks the release-distribution scenarios: values reach the config; the token is mounted as a file with no token value; RBAC with no Secret access beyond the CA Secret by name, no Gateway, route or Namespace writes, cluster-wide create and patch on Events, Namespace reads, and the record limited by name for get and update; probes; ports; grace period; the image tag `v` plus the app version; verify it fails
+- [x] 12.2 Write the chart (Deployment running `run`, ServiceAccount, ClusterRole, Roles, bindings, metrics Service, config ConfigMap from values, downward-API namespace) and add a CI job running `helm lint`, `helm template` and the chart test, and AGENTS.md's Read-these-first row for the chart; verify `helm lint` passes, the 12.1 test passes and `actionlint` passes
+- [x] 12.3 Write README.md's install and configure sections for the chart (no `go install` until the vanity entry exists); verify the documented `helm install` renders with `helm template`
 
 ## 13. Release (Dockerfiles, goreleaser, release workflow)
 

@@ -1,0 +1,160 @@
+# Values for cloudflare-aop-controller. Each controller setting below is written to the controller's config file only
+# when set, so an empty value keeps the controller's own default; docs/configuration.md lists every setting with its
+# default and rule. The controller's namespace is the release's, from the downward API.
+
+# -- Required. This cluster's name, unique among the clusters that share a zone and unchanged across CA changes:
+# lowercase letters, digits and hyphens (cluster_name).
+clusterName: ""
+
+cloudflare:
+  # The API token, read from an existing Secret mounted as a file and re-read as it rotates; the chart never takes the
+  # token itself. It needs, on every zone it manages, permission to read the zone and to edit SSL and certificates.
+  apiTokenSecret:
+    # -- Required. The Secret's name, in the release's namespace.
+    name: ""
+    # -- The Secret's key holding the token.
+    key: token
+  # -- The allowlist of zone names managed; empty manages every zone the token can list (cloudflare.zones).
+  zones: []
+  # -- Cloudflare calls per second, with no burst above one; empty keeps the controller's 1
+  # (cloudflare.requests_per_second).
+  requestsPerSecond: null
+
+gateways:
+  # -- Narrows the opted-in Gateways to those of these GatewayClasses; empty takes every class
+  # (gateways.gateway_classes).
+  gatewayClasses: []
+
+caSecret:
+  # -- The namespace of the kubernetes.io/tls Secret holding the cluster's CA; empty is the release's
+  # (ca_secret.namespace).
+  namespace: ""
+  # -- Required. The CA Secret's name (ca_secret.name).
+  name: ""
+
+trustBundle:
+  # -- The namespace of the ConfigMap holding the trusted-siblings bundle; empty is the release's
+  # (trust_bundle.namespace).
+  namespace: ""
+  # -- Required. The bundle ConfigMap's name (trust_bundle.name).
+  name: ""
+  # -- The ConfigMap key holding the PEM bundle; empty keeps the controller's ca.crt (trust_bundle.key).
+  key: ""
+
+record:
+  # -- The ConfigMap, in the release's namespace, recording the hostnames this cluster linked; empty derives
+  # <release fullname>-record (record.name).
+  name: ""
+
+leaderElection:
+  # -- Leader election; with it off every replica writes, so the chart then refuses more than one replica
+  # (leader_election.enabled).
+  enabled: true
+  # -- The lease's name; empty derives the release's fullname, unique per release (leader_election.id).
+  id: ""
+
+timing:
+  # -- How often every desired and recorded hostname, and the zone list, is re-read; empty keeps 10m
+  # (timing.resync_interval).
+  resyncInterval: ""
+  # -- How often adopted links are re-read, and how long a hostname stays undesired before its link is voided; empty
+  # keeps 1m (timing.adopted_recheck_interval).
+  adoptedRecheckInterval: ""
+
+leaves:
+  # -- How long a new leaf is valid; empty keeps 720h (leaves.lifetime).
+  lifetime: ""
+  # -- The renewal point, shorter than the lifetime and the same on every sibling; empty keeps 240h
+  # (leaves.renew_before).
+  renewBefore: ""
+
+# The metrics server (metrics.*), which the chart's Service exposes.
+metrics:
+  # -- The address it listens on; empty listens on every interface.
+  host: ""
+  # -- Its port, the container's and the Service's.
+  port: 8090
+  # -- Bounds draining in-flight scrapes on stop; empty keeps 10s.
+  shutdownTimeout: ""
+  # -- HTTPS, as go.saifmahmud.name/pkg/tls/tlsconfig's server keys (metrics.tls).
+  tls: {}
+  # -- Trusted proxies, as go.saifmahmud.name/pkg/http/httpserver's keys (metrics.trusted_proxies).
+  trustedProxies: {}
+  # -- See go.saifmahmud.name/pkg/http/httpserver (metrics.public_endpoint).
+  publicEndpoint: null
+
+# The health probes (health.*): liveness on /healthz and readiness on /readyz.
+health:
+  # -- The address it listens on; empty listens on every interface.
+  host: ""
+  # -- Its port, which the probes use.
+  port: 9090
+  # -- Empty keeps 10s.
+  shutdownTimeout: ""
+  # -- HTTPS, as go.saifmahmud.name/pkg/tls/tlsconfig's server keys (health.tls). The probes then need HTTPS too.
+  tls: {}
+  # -- As go.saifmahmud.name/pkg/http/httpserver's keys (health.trusted_proxies).
+  trustedProxies: {}
+  # -- No effect: the health server isn't instrumented (health.public_endpoint).
+  publicEndpoint: null
+
+# OpenTelemetry traces (telemetry.*), exported when an endpoint is set.
+telemetry:
+  # -- An http or https URL of an OTLP collector.
+  endpoint: ""
+  # -- Headers sent with every export.
+  headers: {}
+  # -- How an https endpoint is verified, as go.saifmahmud.name/pkg/tls/tlsconfig's client keys.
+  tls: {}
+
+# -- Replicas: one leads and writes, the others sync their caches and stand by to take over.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/sikhlana/cloudflare-aop-controller
+  # -- Empty pulls v<chart appVersion>.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  # -- Creates the ServiceAccount the RBAC binds; off, name an existing one.
+  create: true
+  # -- Empty derives the release's fullname.
+  name: ""
+  annotations: {}
+
+service:
+  # -- The metrics Service's type.
+  type: ClusterIP
+  annotations: {}
+
+# -- Longer than the controller's 10s shutdown and its servers' drains.
+terminationGracePeriodSeconds: 30
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

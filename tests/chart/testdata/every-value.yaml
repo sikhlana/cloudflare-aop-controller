@@ -1,0 +1,53 @@
+# Every chart value that reaches the controller's config, each set away from its default, for
+# TestEveryOperatorSettingIsAValue.
+clusterName: eu-1
+cloudflare:
+  apiTokenSecret:
+    name: cloudflare-token
+    key: api-token
+  zones: [example.com, example.org]
+  requestsPerSecond: 2
+gateways:
+  gatewayClasses: [public]
+caSecret:
+  namespace: pki
+  name: cluster-ca
+trustBundle:
+  namespace: trust
+  name: trusted-siblings
+  key: bundle.pem
+record:
+  name: aop-record
+leaderElection:
+  enabled: true
+  id: aop-lease
+timing:
+  resyncInterval: 5m
+  adoptedRecheckInterval: 30s
+leaves:
+  lifetime: 480h
+  renewBefore: 120h
+metrics:
+  host: 0.0.0.0
+  port: 8091
+  shutdownTimeout: 5s
+  tls:
+    enabled: false
+  trustedProxies:
+    private: true
+  publicEndpoint: true
+health:
+  host: 0.0.0.0
+  port: 9091
+  shutdownTimeout: 5s
+  tls:
+    enabled: false
+  trustedProxies:
+    loopback: true
+  publicEndpoint: false
+telemetry:
+  endpoint: https://otel.example.com:4318
+  headers:
+    x-api-key: not-a-secret
+  tls:
+    server_name: otel.example.com
