@@ -4,15 +4,23 @@ A release is a `v<semver>` tag, such as `v0.1.0`. Pushing one runs `.github/work
 
 ## Cut a release
 
-From `main`, with CI green:
+CI runs on every push to `main`. Wait until `CI OK` has passed on the `main` commit you're releasing, then tag it:
 
 ```sh
 git fetch origin
+gh run list --workflow ci.yaml --commit "$(git rev-parse origin/main)"
 git tag v0.1.0 origin/main
 git push origin v0.1.0
 ```
 
-If the workflow fails, fix the cause and release the next patch version; never move or reuse a published tag.
+Tag only `origin/main`, never a branch or a pull request's checkout: the tagged commit's own `release.yaml` runs, with the release credentials.
+
+Before building anything, the release workflow refuses a tag whose commit isn't on `main`, or that has no `CI OK` check from GitHub Actions or one that didn't succeed. It doesn't wait for a CI run still in progress.
+
+If the workflow fails:
+
+- **The guard refused the tag:** nothing was published. Re-run the workflow once `CI OK` is green on the tagged commit; a tag on a commit outside `main` is never accepted.
+- **Any other failure:** fix the cause and release the next patch version; never move or reuse a published tag. Once the release is published, the version is burnt anyway: releases are immutable, so a re-run for a published tag stops at GoReleaser's preflight check before building anything.
 
 ## What it publishes
 

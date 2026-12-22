@@ -5,3 +5,6 @@
 go.sum linguist-generated=true
 # mockgen output.
 mock_*_test.go linguist-generated=true
+
+# mise lock output.
+mise.lock linguist-generated=true

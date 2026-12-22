@@ -1,20 +1,27 @@
 # Go repo CI: lint, test, vulnerability, image and secret scans, the Helm chart, the release config and workflow lint
-# on PRs and in the merge queue, with one aggregator check ("CI OK") for branch protection.
+# on PRs, in the merge queue and on every push to main, with one aggregator check ("CI OK") for branch protection and
+# the release guard.
 # mise installs Go from .go-version and the tools from mise.toml, the versions make uses locally.
 name: CI
 
 on:
   pull_request:
   merge_group:
+  push:
+    branches: [main]
 
 permissions: {}
 
+# A PR's runs share one group and cancel stale ones. Every other run, each push to main included, gets a group for its
+# own commit, so no newer run cancels or replaces it and every main commit carries its own CI OK.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
   GOTOOLCHAIN: local
+  # mise installs only what mise.lock records.
+  MISE_LOCKED: "1"
 
 jobs:
   lint:
@@ -116,9 +123,24 @@ jobs:
           persist-credentials: false
       - name: Set Up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Read Go Version
+      # Only the mise binary, to read mise.lock: no tool installed and no cache restored.
+      - name: Set Up mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          install: false
+          cache: false
+      # The exact Go patch mise.lock holds, which builds the release binaries, so the scanned binary's stdlib matches
+      # what ships; .go-version's minor would float the build image to the newest patch. shell: bash adds pipefail.
+      - name: Read Locked Go Version
         id: go
-        run: echo "version=$(cat .go-version)" >> "${GITHUB_OUTPUT}"
+        shell: bash
+        run: |
+          version="$(mise lock --check --json | jq -r 'map(select(.tool == "go"))[0].version // empty')"
+          if [ -z "${version}" ]; then
+            echo "mise.lock records no Go version" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
       # The source Dockerfile, for one platform, loaded locally so it can be scanned without pushing.
       - name: Build for Scanning
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -176,6 +198,82 @@ jobs:
       - name: Run actionlint
         run: actionlint
 
+  audit-workflows:
+    name: Audit Workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set Up Pinned Tools
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          install_args: zizmor
+      # Every workflow and the Dependabot config, with the default persona; any finding fails the job. The token turns
+      # on the online audits (impostor commits, version comments that don't match their SHA, known-vulnerable actions)
+      # and is read-only, on fork PRs too.
+      - name: Run zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor --format=github .
+
+  # The other jobs install tools from mise.lock's URLs and checksums, which no reviewer checks by eye, so this one
+  # re-derives every entry and fails on any it doesn't derive itself. Nothing here runs a tool a lockfile entry chose.
+  tool-lockfile:
+    name: Check Tool Lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only the mise binary, checked against its signed checksums: no tool installed and no cache restored.
+      - name: Set Up mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          install: false
+          cache: false
+      # Offline, writes nothing: fails if mise.lock is incomplete or behind mise.toml, and reads Go's locked version.
+      # shell: bash adds pipefail, so a failing mise fails the step rather than hiding behind jq.
+      - name: Check the Lockfile Is Up to Date
+        id: locked
+        shell: bash
+        run: |
+          version="$(mise lock --check --json | jq -r 'map(select(.tool == "go"))[0].version // empty')"
+          if [ -z "${version}" ]; then
+            echo "mise.lock records no Go version" >&2
+            exit 1
+          fi
+          echo "go=${version}" >> "${GITHUB_OUTPUT}"
+      # From scratch, so no committed URL or checksum survives, for exactly the platforms mise.toml lists. The cutoff,
+      # one second after the committed Go patch's release, locks Go as mise did when that patch was the newest, since
+      # the weekly scan reports newer ones; every other pin is exact, so the cutoff doesn't touch it. Any difference
+      # fails: a hand-edited entry, an unlisted platform or a stale one.
+      - name: Rebuild the Lockfile from Scratch
+        shell: bash
+        env:
+          MISE_LOCKED: "0"
+          # GitHub's API rate limit for resolving the tools.
+          GITHUB_TOKEN: ${{ github.token }}
+          GO_VERSION: ${{ steps.locked.outputs.go }}
+        run: |
+          cutoff="$(mise ls-remote go --json | jq -r --arg v "${GO_VERSION}" \
+            '.[] | select(.version == $v) | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdate + 1 | todate')"
+          if [ -z "${cutoff}" ]; then
+            echo "mise ls-remote go gave no release time for Go ${GO_VERSION}" >&2
+            exit 1
+          fi
+          mv mise.lock "${RUNNER_TEMP}/mise.lock.committed"
+          mise lock --minimum-release-age "${cutoff}"
+          diff -u "${RUNNER_TEMP}/mise.lock.committed" mise.lock
+
   secrets:
     name: Scan for Secrets
     runs-on: ubuntu-latest
@@ -200,7 +298,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, vulncheck, chart, image, release-config, actionlint, secrets]
+    needs: [lint, test, vulncheck, chart, image, release-config, actionlint, audit-workflows, tool-lockfile, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -1,10 +1,10 @@
-# Spec Delta
+# contribution-safety Specification
 
 ## Purpose
 
 Lets anyone propose a change through a pull request without being able to publish, sign or reach credentials through the repository's automation, and keeps that true as the workflows change. Carried today by the GitHub Actions workflows in `.github/workflows` and the tool pins in `mise.toml` and `mise.lock`.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Pull request runs hold no write access or secrets
 Workflows triggered by pull requests or the merge queue SHALL be granted no write permission and SHALL read no repository or environment secret. The only credential they hold is the read-only workflow token. Every workflow SHALL deny all permissions at its top level and grant each job only the scopes it uses.
@@ -50,7 +50,7 @@ CI SHALL rebuild the lockfile from the tool pins on every pull request, at the v
 
 #### Scenario: Check wiring
 - **WHEN** `ci.yaml` is inspected
-- **THEN** a job reads the Go version the committed `mise.lock` holds without installing or running anything from that file, rebuilds `mise.lock` from scratch for linux-x64 and macos-arm64, re-locks Go at that version, fails on any difference from the committed file, and the `CI OK` job needs that job
+- **THEN** a job reads the Go version the committed `mise.lock` holds without installing or running anything from that file, rebuilds `mise.lock` from scratch for linux-x64 and macos-arm64 with Go held at that version, fails on any difference from the committed file, and the `CI OK` job needs that job
 
 #### Scenario: Forged entry
 - **GIVEN** `mise.lock` with one tool's checksum or URL changed by hand, or with Go's URL and checksum swapped for another real Go patch's

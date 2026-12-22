@@ -117,6 +117,7 @@ The constitution's verification chain changes from "actionlint and hadolint for 
 - **Go patches** (a trade-off). Today every run gets the newest Go 1.27.x. With the lockfile, Go stays at its locked patch, so CI and the release binaries move only when someone runs `mise lock --bump go` and commits the lockfile. That's what makes the release toolchain reproducible, but a stdlib fix waits for a bump:
   - `vulncheck.yaml`'s weekly run gains a step that fails when `mise lock --bump --dry-run --json` reports any version change, so a new Go patch surfaces within a week. The step runs after govulncheck, so a pending patch can't hide that week's advisories, and it gets `MISE_LOCKED: "0"` and `GITHUB_TOKEN`, since `--bump` resolves every tool through GitHub's API;
   - govulncheck on pull requests already fails on a stdlib advisory the locked Go doesn't fix.
+- **CI's image scan builds with the locked Go.** The Build and Scan Image job builds the source Dockerfile, whose build stage is `golang:${GO_VERSION}`. With `.go-version`'s `1.27`, that tag floats to the newest patch, while the release binaries, which goreleaser.Dockerfile copies into the shipped image, come from the Go patch `mise.lock` holds. Once a newer patch shipped, trivy would scan a binary built with a stdlib the release doesn't ship. So the job passes the locked patch (`1.27.5` today), read with `mise lock --check --json` as decision 3's check reads it. The repository's rule is a floating tag for consumed images. This one build breaks it, because matching the shipped binaries is the point of the scan. `make image` keeps `.go-version`'s floating minor.
 - **Rejected:** pinning each tool's checksum in workflow steps, which would be a second record of the versions next to `mise.toml`.
 
 ### 3. CI rebuilds the lockfile on every pull request
@@ -127,9 +128,17 @@ A new job, Check Tool Lockfile, which `CI OK` needs:
 1. Runs mise-action with `install: false` and `cache: false`. That sets up only the mise binary, checked against its signed checksums; nothing comes from the committed lockfile or from a cache another job saved.
 2. Runs `mise lock --check --json`, which works offline, writes nothing and runs no tool. It fails if the lockfile is incomplete or behind `mise.toml`, and its Go entry gives Go's committed version (read with jq).
 3. Moves the committed lockfile aside.
-4. Runs `mise lock` from scratch, with `MISE_LOCKED: "0"` and `GITHUB_TOKEN` on that step (the token for the GitHub API's rate limit). If locking modernize, a `go:` backend tool, needs a Go binary, the step installs Go only after the committed lockfile is moved aside. mise then resolves it fresh from go.dev, never from the committed file.
-5. Re-locks Go at the committed version with `mise lock "go@${version}"`, so a newer Go patch doesn't fail the check; decision 2's weekly step reports that.
-6. Fails on any difference from the committed file (`diff -u`).
+4. Runs `mise lock --minimum-release-age "${cutoff}"` from scratch, with `MISE_LOCKED: "0"` and `GITHUB_TOKEN` on that step (the token for the GitHub API's rate limit). The cutoff is one second after the committed Go version's release, read from `mise ls-remote go --json` (`created_at`, with jq adding the second). Go's request (`1.27` from `.go-version`) then resolves to the committed patch, exactly as a plain `mise lock` did when that patch was the newest, so a newer Go patch doesn't fail the check; decision 2's weekly step reports that. `--minimum-release-age` filters only requests that aren't exact versions, and every pin but Go's is exact, so no other tool moves.
+5. Fails on any difference from the committed file (`diff -u`).
+
+Both run steps set `shell: bash`, which adds pipefail. Without a `shell` key GitHub runs a step under `bash -e`, so a failing `mise` piped into jq would pass. Each step also fails with a message when the Go version or the cutoff comes out empty.
+
+Steps 4 and 5 replace the planned pair "`mise lock` from scratch, then `mise lock "go@${version}"`". `mise lock "go@X"` rewrites Go's `specifiers` (the request binding) from `["1.27"]` to `["X"]`, which `mise lock --check` rejects ("go@1.27 is not in the lockfile"). So the re-locked file differed from every valid committed lockfile on that line, and a plain `mise lock` afterwards re-resolved Go to the newest patch instead of restoring the binding. The cutoff lock reproduces the committed lockfile byte for byte, for Go 1.27.5 and for a genuine lockfile one patch behind (1.27.4).
+
+Task 3.4's outcomes, run in a runner-like environment (no Go on `PATH`, no mise shims, empty mise data, cache and config directories):
+- The from-scratch lock installed no tool: modernize's entry holds only its version, so the job needs no Go binary and installs none.
+- The committed lockfile and a genuine Go-behind lockfile pass; one aqua tool's checksum changed by hand fails, and so do Go's URL and checksum swapped for another real patch's.
+- `mise lock --upgrade` is not adopted. It leaves today's lockfile (format 5) unchanged and keeps a forged checksum, so it hides no forgery, but whether it removes format-only differences can't be tested without an older-format lockfile.
 
 A from-scratch run re-resolves every URL and checksum and re-verifies provenance where it exists, for exactly the platforms `lockfile_platforms` names. It therefore catches a forged entry, an entry for an unlisted platform, and a lockfile left behind `mise.toml`.
 
@@ -139,7 +148,7 @@ Before the diff, the job runs nothing a lockfile entry chose: only mise, plus jq
 
 Those edits show up in review; a lockfile entry doesn't.
 
-The check's own re-derivation is the one place a workflow resolves tools afresh rather than from the lockfile. That includes a Go installed for modernize in step 4, if one turns out to be needed. The lockfile requirement in contribution-safety names this exception, so it stays true whichever way task 3.3 comes out.
+The check's own re-derivation is the one place a workflow resolves tools afresh rather than from the lockfile. The lockfile requirement in contribution-safety names this exception.
 
 `mise lock --check` alone isn't enough: it reports completeness, not whether entries are genuine. `MISE_LOCKED_VERIFY_PROVENANCE` alone isn't enough either, because Go, helm and setup-envtest publish no provenance to re-check. The job is under ten lines inline, sized like the release job's existing steps.
 
@@ -147,8 +156,6 @@ The check's own re-derivation is the one place a workflow resolves tools afresh 
 - rebuild `mise.lock` with the job's commands on the current mise;
 - confirm the diff changes only format or metadata, not a URL or checksum;
 - land it in its own pull request.
-
-Task 3.4 also tests whether running the committed copy through `mise lock --upgrade` before comparing removes format-only differences while still failing a forged entry. If it does, the job does that, and the result is recorded here.
 
 ### 4. The release job restores no cache and re-checks provenance
 
@@ -171,12 +178,12 @@ Rulesets read pull request checks only, so required checks are unaffected. The c
 The guard runs before any tool install or GHCR login, with `GH_TOKEN: ${{ github.token }}` on the step. It:
 1. Resolves the commit the tag points at with `git rev-parse "${GITHUB_REF}^{commit}"`. Peeling the ref handles annotated tags.
 2. Fails unless that commit is an ancestor of `origin/main`, which the full-depth checkout already fetched.
-3. Reads the latest `CI OK` check run on that commit from the GitHub Actions app:
+3. Reads the conclusions of the GitHub Actions app's `CI OK` check runs on that commit. `filter=latest` keeps only the latest run of each check suite, so a re-run counts once, and a run still in progress reads as `pending`:
    ```
    gh api "repos/${GITHUB_REPOSITORY}/commits/${commit}/check-runs?check_name=CI%20OK&filter=latest" \
-     --jq '[.check_runs[] | select(.app.slug == "github-actions")][0].conclusion'
+     --jq '[.check_runs[] | select(.app.slug == "github-actions") | .conclusion // "pending"]'
    ```
-4. Fails unless that conclusion is `success`.
+4. Fails unless there is at least one and every one is `success` (`jq -e 'length > 0 and all(. == "success")'`), naming the conclusions it saw. A commit on `main` can carry more than one suite, from its push and from a pull request or merge group whose head it is, so a green run listed first can't hide a red or unfinished one.
 
 The job's permissions go from `contents: write, packages: write, id-token: write, attestations: write` to the same plus `checks: read`.
 
@@ -219,6 +226,7 @@ Rejected: holding the release as a draft until the chart is pushed. Re-runs woul
 - [A hostile pull request can still edit `ci.yaml` so `CI OK` passes, or neuter the lockfile check through `ci.yaml` or any `mise.toml` change other than a `[tools]` version] → This follows from the personal-account position. Every outside contributor's run now needs approval. Before approving a run or merging, review changes to `.github/**`, `mise.toml` (its `[settings]`, `[env]`, hooks and tasks especially), `mise.lock`, `.goreleaser.yaml`, the Dockerfiles and `make/`. zizmor makes the pin review mechanical. The release job re-checks provenance itself (decision 4).
 - [A tag on a pull request's head runs that pull request's `release.yaml` with the release credentials] → tag only `origin/main` (`docs/releasing.md`); decision 8 explains why a dispatch release isn't taken.
 - [Go patches lag until `mise.lock` is bumped] → the weekly scan fails on a newer patch, and govulncheck fails pull requests on stdlib advisories.
+- [A pull request that moves Go back to an older genuine patch passes the lockfile check] → by design: that is contribution-safety's "Older Go patch" scenario, since the check proves entries genuine, not current. What catches a vulnerable patch: trivy's image scan, which builds with the locked Go (decision 2), fails on fixable critical or high stdlib CVEs; govulncheck fails on reachable stdlib advisories; and `mise.lock`, whose Go version line shows in the diff, is on the review list in the first risk.
 - [`mise install` on a platform the lockfile doesn't list adds entries to it] → `docs/development.md` says not to commit them, and the lockfile check rejects them.
 - [The preflight guarantee depends on immutable releases, a GitHub setting this repository doesn't codify] → recorded in Context; the settings-as-code work takes it on.
 - [The allowed-actions list lives in GitHub] → a new third-party action, or one an existing action starts calling, fails until it's added, and the failure names the action. That makes a Dependabot bump which pulls in a new action visible.
@@ -231,7 +239,7 @@ Rejected: holding the release as a draft until the chart is pushed. Re-runs woul
 ## Migration Plan
 
 What each step must show; none of these are tasks:
-1. **This change's pull request:** the Audit Workflows job runs with online audits and passes, the Check Tool Lockfile job passes on a fresh runner, and `CI OK` is green.
+1. **This change's pull request:** the Audit Workflows job runs with online audits and passes, the Check Tool Lockfile job passes on a fresh runner, Build and Scan Image builds on `golang:1.27.5` (the locked patch), and `CI OK` is green.
 2. **After merging:** CI runs on the squash commit on `main` (the first push-triggered run), and `CI OK` succeeds there.
 3. **First weekly scan:** the Go patch step passes or names the newer patch.
 4. **First `v*` tag:** pushed from `origin/main` only after `CI OK` is green on that commit. The guard and GoReleaser's preflight pass, the release publishes, and the release page shows it as immutable.
@@ -239,3 +247,42 @@ What each step must show; none of these are tasks:
 Rollback: revert the pull request. The GitHub settings are independent of it.
 
 The tasks write the durable parts (the guard, tagging only from `main`, the lockfile and the review list in the first risk) into `docs/releasing.md` and `docs/development.md`. This file stays the record of the discussion.
+
+## Review fixes
+
+Implementation review, round 1:
+1. **Pipes hid failures** (task 3.9). The run steps this change added had no `shell` key, so GitHub ran them under `bash -e`, with no pipefail. A failing `mise lock --check` piped into jq didn't fail Check Tool Lockfile's first step, and a failing `mise ls-remote` left the cutoff empty while `mise lock` ran anyway. Both steps now set `shell: bash`, and each fails with a message when the Go version or the cutoff is empty (decision 3). The weekly Go patch step had no pipe, but its `[ "$(jq length …)" -ne 0 ]` passed when mise printed nothing; it now tests `jq -e 'length == 0'`. The release guard has no pipe and fails closed under `bash -e`, including when `gh api` fails, so it is unchanged. Each fix was shown failing first, then passing, by running the step from its workflow with the flags its `shell` key gives.
+2. **The image scan built with a different Go than releases ship** (task 3.10). Build and Scan Image passed `.go-version`'s minor, so its build image floated to the newest patch while the release binaries come from the locked patch. It now reads the locked patch from `mise.lock` (decision 2).
+
+Implementation review, round 2:
+1. **The release guard read only the first `CI OK` run** (task 2.5). `[…][0].conclusion` took whichever GitHub Actions `CI OK` run the API listed first, so on a commit with more than one check suite, a green run could hide a red or unfinished one. The guard now passes only when at least one such run exists and every latest one succeeded, and its error names the conclusions it saw (decision 6). The stand-in with a success run then a failure run, and one with a run still in progress, passed before the fix and fail after it; the off-main tag, missing `CI OK`, green `CI OK` and `gh api` failure cases behave as before.
+2. **An older genuine Go patch passes the lockfile check by design.** Recorded in Risks, with what still catches a vulnerable patch: trivy's scan with the locked Go, govulncheck, and the review list. No code change.
+
+## What actually happened
+
+**Delivered.** Both capabilities, all nine decisions and every task were delivered: 23 tasks, three of them (2.5, 3.9, 3.10) added by the review fixes above. The implementation and the archive land together on the change's branch, after the proposal commit.
+
+**Deviations from the plan:**
+- Decision 3 planned to re-lock Go with `mise lock "go@X"`. That rewrites Go's request binding, which `--check` rejects, so the job holds Go at its committed patch with a from-scratch `mise lock --minimum-release-age` cutoff instead. Decision 3 records why, and task 3.4's Go-behind cases are seeded the same way.
+- The image scan builds on the locked Go patch (review round 1).
+- The release guard requires every latest `CI OK` run to succeed (review round 2).
+- `mise lock --upgrade` wasn't adopted (decision 3).
+
+**Gates at archive:**
+- With tools installed only from `mise.lock`, make fix, lint, generate (no diff), test (envtest included), test-short, vulncheck and tidy (no diff) pass.
+- actionlint, zizmor (offline and online), goreleaser check, hadolint and `mise lock --check` pass, and `openspec validate --strict` passes.
+- The lockfile check, the release guard and the weekly Go patch step were each run locally from their workflow files against seeded cases (tasks 3.4, 3.9 and 2.5).
+
+**Durable rationale.** It lives in `docs/development.md` (the lockfile, Go patch bumps, the review list, and what to do when the lockfile check fails with no tool changed), in `docs/releasing.md` (tagging only `main`, the guard, immutable releases), and in `.github/SECURITY.md`. This file stays the record of how the change was built.
+
+**Open follow-ups, outside this change:**
+- the Migration Plan's checks:
+  - on the pull request: Audit Workflows passes with its online audits, Check Tool Lockfile passes on a fresh runner, and the image scan builds on `golang:1.27.5`;
+  - later: the first push-triggered CI run on `main`, the first weekly scan, and the first `v*` tag;
+- opening `.github/SECURITY.md`'s private reporting link while logged in to GitHub;
+- codifying the GitHub settings in Context, outside this repository;
+- mise reports actionlint as deprecated in favour of a fork; no action yet.
+
+**Known and accepted:**
+- an older genuine Go patch passes the lockfile check (Risks);
+- a mise release that changes the lockfile format or a registry entry fails the check until the lockfile is rebuilt (decision 3).

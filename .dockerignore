@@ -31,6 +31,7 @@ README.md
 Makefile
 make/
 mise.toml
+mise.lock
 .go-version
 .golangci.yml
 .goreleaser.yaml
