@@ -46,7 +46,7 @@ The controller records Kubernetes Events, which the API server keeps for about a
 
 ## Logs
 
-The controller logs JSON, one object per line with snake_case keys, to standard error; `--format text` reads better in a terminal. At Info and above it logs only what someone would act on: a claim, a void, a rotation, a refused write and a call that still failed after its retries, each with its zone and, where there is one, its hostname. A reconcile that changes nothing logs nothing at Info. `--debug` logs from Debug up, and `--quiet` from Warn.
+The controller logs JSON, one object per line with snake_case keys, to standard error; `--format text` reads better in a terminal. At Info and above it logs only what someone would act on: a claim, a void, a rotation, a refused write and a call that still failed after its retries, each with its zone and, where there is one, its hostname. A reconcile that changes nothing logs nothing at Info. A failed reconcile logs one Warn line, and its retries under backoff one each; controller-runtime's own `Reconciler error` record for it is lowered to Debug. Alert on `cloudflare_aop_api_calls_total{outcome="error"}`, not on ERROR lines. `--debug` logs from Debug up, and `--quiet` from Warn.
 
 Records written inside a traced operation carry its trace_id and span_id when tracing exports (`telemetry.endpoint`). On every clean stop the leader releases its lease and controller-runtime reports the release as a lost lease; that one record is logged at Debug. A lease lost while running ends the process, logged at Error.
 

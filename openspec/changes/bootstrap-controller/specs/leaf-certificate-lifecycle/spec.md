@@ -114,11 +114,11 @@ When a new leaf is needed and the zone already holds 10 hostname certificates, t
 - **THEN** no certificate is uploaded or deleted, the hostnames that don't fit are reported as pending, and the pending metric counts them
 
 ### Requirement: Leaves are renewed at the renewal point
-When an own leaf's remaining validity falls to the configured renewal point, and a new leaf from the current CA would expire later than it, the controller SHALL start rotating it then, not at the next resync: upload a new leaf, repoint every hostname linked to the old one, wait for those links to go active, then delete the old leaf. The zone's other work SHALL continue while it waits.
+When an own leaf's remaining validity falls to the configured renewal point, and a new leaf from the current CA would expire later than it, the controller SHALL start rotating it then, not at the next resync: move every hostname linked to the old leaf to a current own leaf with room, uploading one only when none has room, wait for those links to go active, then delete the old leaf. The zone's other work SHALL continue while it waits.
 
 #### Scenario: Leaf reaches the renewal point
 - **WHEN** an own leaf has 10 days left and the renewal point is 10 days
-- **THEN** a new leaf is uploaded, every hostname linked to the old leaf is repointed to it, and the old leaf is deleted only after all those links are active
+- **THEN** every hostname linked to the old leaf is repointed to a current own leaf with room, or to a new leaf uploaded when none has room, and the old leaf is deleted only after all those links are active
 
 #### Scenario: Renewal point between resyncs
 - **WHEN** an own leaf reaches its renewal point 3 minutes after a resync and the resync interval is 10 minutes

@@ -1,6 +1,8 @@
 // Package kube connects the controller to the cluster's API server: its client, scheme, cache and leader election.
 package kube
 
+import "k8s.io/apimachinery/pkg/types"
+
 const (
 	// DefaultTrustBundleKey is the ConfigMap key holding the trusted-siblings bundle.
 	DefaultTrustBundleKey = "ca.crt"
@@ -25,6 +27,11 @@ type CASecretConfig struct {
 	Name string `mapstructure:"name" validate:"required"`
 }
 
+// Key returns the Secret's namespace and name, in own, the controller's namespace, unless a namespace is set.
+func (c CASecretConfig) Key(own Namespace) types.NamespacedName {
+	return types.NamespacedName{Namespace: orNamespace(c.Namespace, own), Name: c.Name}
+}
+
 // TrustBundleConfig names the ConfigMap key holding the trusted-siblings bundle.
 type TrustBundleConfig struct {
 	// Namespace holds the ConfigMap. Empty means the controller's namespace.
@@ -35,6 +42,11 @@ type TrustBundleConfig struct {
 
 	// Key is the ConfigMap key holding the PEM bundle.
 	Key string `mapstructure:"key" validate:"required"`
+}
+
+// ConfigMap returns the ConfigMap's namespace and name, in own, the controller's namespace, unless a namespace is set.
+func (c TrustBundleConfig) ConfigMap(own Namespace) types.NamespacedName {
+	return types.NamespacedName{Namespace: orNamespace(c.Namespace, own), Name: c.Name}
 }
 
 // LeaderElectionConfig is how replicas elect the one that writes.

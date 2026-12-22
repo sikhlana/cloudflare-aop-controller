@@ -21,6 +21,7 @@ import (
 
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/discovery"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/links"
@@ -53,18 +54,27 @@ func Config(path string) fx.Option {
 	return config.Provide(Name, path)
 }
 
-// Modules returns the graph every command shares: its three tiers.
+// Modules returns the graph every command shares: its three tiers, with metrics on controller-runtime's Prometheus
+// registry.
 func Modules() fx.Option {
 	return fx.Options(
+		PrometheusMeterProvider(),
 		InfrastructureModules(),
 		DomainModules(),
 		ServiceModules(),
 	)
 }
 
-// InfrastructureModules returns the tier the others build on: telemetry, with metrics on controller-runtime's
-// Prometheus registry, logging, the Kubernetes client and manager, the Cloudflare client, the HTTP stack and the
-// probes.
+// PrometheusMeterProvider supplies the app's MeterProvider: OpenTelemetry's Prometheus exporter on controller-runtime's
+// registry, which the metrics server serves. Tests running several controllers in one process list the tiers without
+// it and supply each controller its own provider through metric.AsMeterProvider, since they share the registry.
+func PrometheusMeterProvider() fx.Option {
+	return fx.Provide(metric.AsMeterProvider(metrics.NewMeterProvider))
+}
+
+// InfrastructureModules returns the tier the others build on: telemetry, logging, the Kubernetes client and manager,
+// the Cloudflare client, the HTTP stack and the probes. It needs a MeterProvider supplied through
+// metric.AsMeterProvider, as Modules does with PrometheusMeterProvider.
 func InfrastructureModules() fx.Option {
 	version := cli.ReadBuildInfo().Version
 
@@ -72,11 +82,10 @@ func InfrastructureModules() fx.Option {
 		telemetry.Module,
 		trace.Module,
 		metric.Module,
-		fx.Provide(metric.AsMeterProvider(metrics.NewMeterProvider)),
 		telemetry.WithServiceName(Name),
 		telemetry.WithServiceVersion(version),
 		log.WithMiddleware(telemetry.LogMiddleware{}),
-		log.ProvideMiddleware(newLeaseReleaseLog),
+		log.ProvideMiddleware(newDebugRecords),
 		kube.Module,
 		cloudflare.Module,
 		httpserver.Module,
@@ -100,6 +109,7 @@ func DomainModules() fx.Option {
 // ServiceModules returns the service tier: the controller and the servers a command runs.
 func ServiceModules() fx.Option {
 	return fx.Options(
+		controller.Module,
 		metrics.Module,
 	)
 }

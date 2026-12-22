@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -97,11 +98,8 @@ func managerOptions(p ManagerParams) (manager.Options, error) {
 		Controller:                    config.Controller{EnableWarmup: new(true)},
 		Cache: cache.Options{
 			ByObject: map[client.Object]cache.ByObject{
-				&corev1.Secret{}: byName(orNamespace(p.CASecret.Namespace, p.Namespace), p.CASecret.Name),
-				&corev1.ConfigMap{}: byName(
-					orNamespace(p.TrustBundle.Namespace, p.Namespace),
-					p.TrustBundle.Name,
-				),
+				&corev1.Secret{}:    byName(p.CASecret.Key(p.Namespace)),
+				&corev1.ConfigMap{}: byName(p.TrustBundle.ConfigMap(p.Namespace)),
 			},
 		},
 	}, nil
@@ -124,10 +122,10 @@ func newScheme() (*runtime.Scheme, error) {
 
 // byName caches only the object of one name in one namespace. The API server honours a matching metadata.name field
 // selector for list and watch, so RBAC can grant them by resourceNames.
-func byName(namespace, name string) cache.ByObject {
+func byName(key types.NamespacedName) cache.ByObject {
 	return cache.ByObject{
-		Namespaces: map[string]cache.Config{namespace: {}},
-		Field:      fields.OneTermEqualSelector("metadata.name", name),
+		Namespaces: map[string]cache.Config{key.Namespace: {}},
+		Field:      fields.OneTermEqualSelector("metadata.name", key.Name),
 	}
 }
 

@@ -1,7 +1,6 @@
 package integration_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/kube"
 )
@@ -63,27 +61,16 @@ func TestLeaseReleasedOnStop(t *testing.T) {
 }
 
 // TestLeaseTakenEndsTheRun overwrites the leader's lease with another holder and checks that the leader's run ends
-// with an error, its leader-only work stops first, and it writes the lease no more.
+// with an error saying the lease was lost, and that it never writes the lease again. On a lease lost without being
+// stopped, controller-runtime skips graceful shutdown, so nothing waits for its other leader-only work to stop first;
+// the process exits on the error.
 func TestLeaseTakenEndsTheRun(t *testing.T) {
 	c := startCluster(t)
 	file := configure(t, c)
-
 	leader := startReplica(t, file)
-
-	leading := make(chan struct{})
-	stopped := make(chan struct{})
-
-	require.NoError(t, leader.manager.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		close(leading)
-		<-ctx.Done()
-		close(stopped)
-
-		return nil
-	})))
-
 	leader.release()
+
 	require.Eventually(t, leader.elected, eventually, 50*time.Millisecond, "the replica never led")
-	<-leading
 
 	var taken *coordinationv1.Lease
 
@@ -100,13 +87,19 @@ func TestLeaseTakenEndsTheRun(t *testing.T) {
 
 	require.ErrorContains(t, leader.wait(t), "leader election lost")
 
-	select {
-	case <-stopped:
-	default:
-		assert.Fail(t, "leader-only work was still running when the run ended")
+	unchanged := func() bool {
+		after := lease(t, c)
+
+		return holder(after) == "intruder" && after.ResourceVersion == taken.ResourceVersion
 	}
 
-	after := lease(t, c)
-	assert.Equal(t, "intruder", holder(after), "the old leader took the lease back")
-	assert.Equal(t, taken.ResourceVersion, after.ResourceVersion, "the old leader wrote the lease after losing it")
+	require.True(t, unchanged(), "the old leader wrote the lease after losing it")
+
+	// Watched for several retry periods, in which a leader elector still running would try to take the lease back.
+	tick := time.NewTicker(fastLease.RetryPeriod / 4)
+	defer tick.Stop()
+
+	for deadline := time.Now().Add(5 * fastLease.RetryPeriod); time.Now().Before(deadline); <-tick.C {
+		require.True(t, unchanged(), "the old leader wrote the lease after its run ended")
+	}
 }

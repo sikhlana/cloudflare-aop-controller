@@ -87,3 +87,33 @@ func TestCleanStopLeaseRecordIsDebug(t *testing.T) {
 		}, logThroughApp(t, false, entries))
 	})
 }
+
+// TestReconcilerErrorRecordIsDebug logs controller-runtime's record of a failed zone reconcile beside the controller's
+// own Warn line for the same failure, and another Error record, and checks only controller-runtime's is lowered.
+func TestReconcilerErrorRecordIsDebug(t *testing.T) {
+	const failed = "reconciling the zone failed; nothing after the failure was changed"
+
+	cause := errors.New("list certificates: 500 Internal Server Error")
+	entries := func(l logr.Logger) {
+		l.WithValues("controller", "zones", "zone", "example.com").Error(cause, "Reconciler error")
+		slog.New(logr.ToSlogHandler(l)).Warn(failed, slog.String("error", cause.Error()))
+		l.Error(cause, "Reconciler failed to start")
+	}
+
+	t.Run("debug on", func(t *testing.T) {
+		got := logThroughApp(t, true, entries)
+
+		require.Len(t, got, 3)
+		assert.Equal(t, record{Level: "DEBUG", Msg: "Reconciler error", Err: cause.Error()}, got[0])
+		assert.Equal(t, record{Level: "WARN", Msg: failed}, got[1], "the controller's own line still appears")
+		assert.Equal(t, record{Level: "ERROR", Msg: "Reconciler failed to start", Err: cause.Error()}, got[2])
+	})
+
+	t.Run("debug off", func(t *testing.T) {
+		got := logThroughApp(t, false, entries)
+
+		require.Len(t, got, 2)
+		assert.Equal(t, record{Level: "WARN", Msg: failed}, got[0], "the controller's own line still appears")
+		assert.Equal(t, record{Level: "ERROR", Msg: "Reconciler failed to start", Err: cause.Error()}, got[1])
+	})
+}
