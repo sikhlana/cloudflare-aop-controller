@@ -214,6 +214,17 @@ func events(t *testing.T, c cluster, kind, name, reason string) []eventsv1.Event
 	return out
 }
 
+// notes returns each Event's message.
+func notes(es []eventsv1.Event) []string {
+	out := make([]string, 0, len(es))
+
+	for _, e := range es {
+		out = append(out, e.Note)
+	}
+
+	return out
+}
+
 // recordedHostnames reads a controller's record of the scenario's zone.
 func recordedHostnames(t *testing.T, c cluster, namespace string) []string {
 	t.Helper()

@@ -102,9 +102,10 @@ func New(p Params) (*Client, error) {
 	return c, nil
 }
 
-// ListZones returns every zone the token can list, one rate-limited call per page, or an error if any page fails.
+// ListZones returns every zone the token can list, one rate-limited call per page, or an error if any page fails. A
+// name the token lists twice, as the same domain in two accounts, gives one zone: the active one, else the lowest ID.
 func (c *Client) ListZones(ctx context.Context) ([]Zone, error) {
-	var all []Zone
+	var all []listedZone
 
 	for page := 1; ; page++ {
 		var res []zones.Zone
@@ -122,13 +123,51 @@ func (c *Client) ListZones(ctx context.Context) ([]Zone, error) {
 		}
 
 		for _, z := range res {
-			all = append(all, Zone{ID: z.ID, Name: z.Name})
+			all = append(all, listedZone{ID: z.ID, Name: z.Name, active: z.Status == zones.ZoneStatusActive})
 		}
 
 		if len(res) < perPage {
-			return all, nil
+			return onePerName(all), nil
 		}
 	}
+}
+
+// listedZone is a listed zone and whether it's active.
+type listedZone struct {
+	Zone
+
+	active bool
+}
+
+// onePerName keeps one zone per name, in the order names first appear: an active zone over others, then the lowest ID.
+func onePerName(listed []listedZone) []Zone {
+	best := map[string]listedZone{}
+
+	var names []string
+
+	for _, z := range listed {
+		kept, seen := best[z.Name]
+
+		switch {
+		case !seen:
+			names = append(names, z.Name)
+			best[z.Name] = z
+		case z.active != kept.active:
+			if z.active {
+				best[z.Name] = z
+			}
+		case z.ID < kept.ID:
+			best[z.Name] = z
+		}
+	}
+
+	out := make([]Zone, 0, len(names))
+
+	for _, name := range names {
+		out = append(out, best[name].Zone)
+	}
+
+	return out
 }
 
 // ListCertificates returns every hostname certificate uploaded to the zone, with its PEM, one call per page.

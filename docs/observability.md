@@ -8,20 +8,20 @@ What the controller tells an operator: metrics, Kubernetes Events, logs and heal
 
 ### The controller's own
 
-Every series is labelled only by `zone`, `operation` and `outcome`, where a metric has them; none carries a hostname, a certificate or a route, so a zone with thousands of hostnames still makes a handful of series.
+Every series is labelled only by `zone`, `operation` and `outcome`, where a metric has them, and a zone dropped from the zone list loses its gauges' series; none carries a hostname, a certificate or a route, so a zone with thousands of hostnames still makes a handful of series.
 
 | Metric | Type | Labels | What it shows |
 |--------|------|--------|---------------|
 | cloudflare_aop_hostnames_desired | gauge | zone | Exact hostnames the opted-in Gateways serve in the zone. |
 | cloudflare_aop_hostnames_linked | gauge | zone | Desired hostnames linked, owned or adopted, to an active leaf the bundle trusts. |
 | cloudflare_aop_hostnames_pending | gauge | zone | Desired hostnames not linked yet, including those waiting for a free certificate slot. |
-| cloudflare_aop_leaves | gauge | zone | This cluster's own leaves uploaded to the zone. |
-| cloudflare_aop_leaves_earliest_expiry_timestamp_seconds | gauge | zone | When the first of those leaves expires, as a Unix timestamp. |
-| cloudflare_aop_leaves_previous_ca | gauge | zone | Own leaves the current CA didn't sign. It reaches 0 once a CA change has replaced them; the PKI waits on that before retiring the old CA. |
+| cloudflare_aop_leaves | gauge | zone | This cluster's own leaves uploaded to the zone, counting those pending deletion but not those Cloudflare lists as deleted, a status that never changes. |
+| cloudflare_aop_leaves_earliest_expiry_timestamp_seconds | gauge | zone | When the first of those leaves expires, as a Unix timestamp, counting only leaves not being deleted. No series while the zone has none, or once it leaves the zone list. |
+| cloudflare_aop_leaves_previous_ca | gauge | zone | Own leaves the current CA didn't sign, counting those pending deletion but not those listed as deleted. It reaches 0 once a CA change has replaced them; the PKI waits on that before retiring the old CA. |
 | cloudflare_aop_sibling_certificates_expired | gauge | zone | Certificates in the zone that verify against the bundle, aren't this cluster's and have expired. Never deleted; each pins a certificate slot. |
 | cloudflare_aop_api_calls_total | counter | zone, operation, outcome | Cloudflare API calls by operation (list zones, list certificates, upload, delete, read hostname, write hostname) and outcome (success or error). Errors are the error outcome. |
 | cloudflare_aop_reconcile_duration_seconds | histogram | zone, outcome | How long each zone reconcile took. |
-| cloudflare_aop_adopted_recheck_cycle_seconds | gauge | zone | How long the last pass over the zone's adopted links took. Above the adopted re-check interval, the rate limit can't fit the re-checks; docs/operations.md gives the arithmetic. |
+| cloudflare_aop_adopted_recheck_cycle_seconds | gauge | zone | How long the last pass over the zone's adopted links took. Above the adopted re-check interval, the rate limit can't fit the re-checks; docs/operations.md gives the arithmetic. No series while the zone adopts no link. |
 
 While the trust bundle is missing or unreadable, the controller writes nothing to Cloudflare and these metrics keep their last values.
 
@@ -39,10 +39,10 @@ While the trust bundle is missing or unreadable, the controller writes nothing t
 
 ## Events
 
-The controller records Kubernetes Events, which the API server keeps for about an hour:
+The controller records core Kubernetes Events, which the API server keeps for about an hour. Each distinct message is its own Event; similar Events on one object are combined after 10 in 10 minutes, and each reason and message is rate-limited on its own, so a burst of one failure's Events never crowds out a later report. A Cloudflare failure is reported once, not on every retry, and again once it changes or the zone has reconciled cleanly:
 
-- On a route: a hostname it can't link (a wildcard, no zone found, or an owning zone outside the allowlist), and, once, that every desired hostname of the route is linked and active.
-- On each opted-in Gateway: a CA problem (the CA Secret missing, its key not matching its certificate, an expired CA, or a CA the bundle doesn't hold), a missing or unreadable trust bundle, a Cloudflare error, a full zone (naming it) and an expired sibling certificate (naming the zone and its expiry).
+- On a route: a hostname it can't link (a wildcard, no zone found, or an owning zone outside the allowlist), recorded whenever the controller computes the desired hostnames, even with no zone managed or the trust bundle unreadable; and, once each time it becomes true, that every desired hostname of the route is linked and active.
+- On each opted-in Gateway: a CA problem (the CA Secret missing, its key not matching its certificate, a certificate that isn't a CA, an expired CA, or a CA the bundle doesn't hold), a missing or unreadable trust bundle, a Cloudflare error, a full zone (naming it) and an expired sibling certificate (naming the zone and its expiry).
 
 ## Logs
 

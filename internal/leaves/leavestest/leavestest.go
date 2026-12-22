@@ -34,6 +34,19 @@ type CA struct {
 func NewCA(t testing.TB, name string, notAfter time.Time) CA {
 	t.Helper()
 
+	return newCA(t, name, notAfter, true)
+}
+
+// NewNotCA returns a self-signed end-entity certificate and its key, as a CA Secret wrongly holding one would.
+func NewNotCA(t testing.TB, name string, notAfter time.Time) CA {
+	t.Helper()
+
+	return newCA(t, name, notAfter, false)
+}
+
+func newCA(t testing.TB, name string, notAfter time.Time, isCA bool) CA {
+	t.Helper()
+
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
@@ -45,7 +58,7 @@ func NewCA(t testing.TB, name string, notAfter time.Time) CA {
 		Subject:               pkix.Name{CommonName: name},
 		NotBefore:             longAgo,
 		NotAfter:              notAfter,
-		IsCA:                  true,
+		IsCA:                  isCA,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}

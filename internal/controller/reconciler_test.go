@@ -267,6 +267,13 @@ func TestCAChangeRotatesOneStaleLeafAtATime(t *testing.T) {
 	w.reconcile()
 
 	assert.Equal(t, []call{{op: "delete", cert: oldSecond}}, w.ops("delete"))
+	assert.Equal(t, int64(1), w.gauge("cloudflare_aop.leaves.previous_ca"), "until a listing shows it gone")
+
+	w.advance(poll)
+	w.forget()
+	w.reconcile()
+
+	assert.Equal(t, []call{{op: "list"}}, w.calls, "the next reconcile lists the certificates once")
 	assert.Equal(t, int64(0), w.gauge("cloudflare_aop.leaves.previous_ca"))
 }
 

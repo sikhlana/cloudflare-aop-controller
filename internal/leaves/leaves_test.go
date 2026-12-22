@@ -6,8 +6,10 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"math/big"
 	"testing"
@@ -46,6 +48,15 @@ func newCA(t *testing.T, name string, notAfter time.Time) testCA {
 func issueCA(t *testing.T, name string, notAfter time.Time, key crypto.Signer, keyPEM []byte) testCA {
 	t.Helper()
 
+	return issueCAWith(t, name, notAfter, key, keyPEM, func(*x509.Certificate) {})
+}
+
+// issueCAWith issues a self-signed certificate as issueCA does, with change applied to its template first.
+func issueCAWith(t *testing.T, name string, notAfter time.Time, key crypto.Signer, keyPEM []byte,
+	change func(*x509.Certificate),
+) testCA {
+	t.Helper()
+
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: name},
@@ -55,6 +66,7 @@ func issueCA(t *testing.T, name string, notAfter time.Time, key crypto.Signer, k
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
+	change(tmpl)
 
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	require.NoError(t, err)
@@ -233,6 +245,110 @@ func TestUsable(t *testing.T) {
 	require.NoError(t, leaves.Usable(current.parse(t), b, now))
 	require.ErrorIs(t, leaves.Usable(expired.parse(t), b, now), leaves.ErrCAExpired)
 	require.ErrorIs(t, leaves.Usable(untrusted.parse(t), b, now), leaves.ErrCANotInBundle)
+}
+
+// TestUsableRefusesACertificateThatIsntACA keeps a CA Secret holding an end-entity certificate from minting: a leaf it
+// signs fails the signature check ownership uses, so it would never be recognised as own and every claim would upload
+// another.
+func TestUsableRefusesACertificateThatIsntACA(t *testing.T) {
+	tests := map[string]func(*x509.Certificate){
+		"no basic constraints": func(c *x509.Certificate) { c.BasicConstraintsValid, c.IsCA = false, false },
+		"not a CA":             func(c *x509.Certificate) { c.IsCA = false },
+		"key usage without certificate signing": func(c *x509.Certificate) {
+			c.KeyUsage = x509.KeyUsageDigitalSignature
+		},
+	}
+
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			require.NoError(t, err)
+
+			keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+			require.NoError(t, err)
+
+			notCA := issueCAWith(t, "eu-1 leaf", now.Add(365*day), key,
+				pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), change)
+			b := bundle(t, notCA)
+
+			require.ErrorIs(t, leaves.Usable(notCA.parse(t), b, now), leaves.ErrNotCA)
+
+			minted, err := notCA.parse(t).Mint("eu-1", 30*day, now)
+			require.NoError(t, err)
+
+			policy := leaves.Policy{Name: "eu-1", Bundle: b, RenewBefore: 10 * day}
+			assert.False(t, policy.Owned(minted.Certificate), "why: what it signs is never own")
+		})
+	}
+}
+
+// TestUsableVersion1CA accepts a version 1 self-signed CA, which has no extensions: the signature check ownership uses
+// enforces basic constraints and key usage only on version 3 certificates, so its leaves are owned.
+func TestUsableVersion1CA(t *testing.T) {
+	v1 := newV1CA(t, "eu-1 v1", now.Add(365*day))
+	require.Equal(t, 1, v1.cert.Version)
+
+	b := bundle(t, v1)
+	ca := v1.parse(t)
+	require.NoError(t, leaves.Usable(ca, b, now))
+
+	minted, err := ca.Mint("eu-1", 30*day, now)
+	require.NoError(t, err)
+
+	policy := leaves.Policy{Name: "eu-1", Bundle: b, RenewBefore: 10 * day}
+	assert.True(t, policy.Owned(minted.Certificate))
+}
+
+// newV1CA returns a version 1 self-signed CA: a version 3 one's fields without its version and extensions, signed again.
+func newV1CA(t *testing.T, name string, notAfter time.Time) testCA {
+	t.Helper()
+
+	v3 := newCA(t, name, notAfter)
+
+	var tbs struct {
+		Version    int `asn1:"optional,explicit,default:0,tag:0"`
+		Serial     *big.Int
+		Algorithm  asn1.RawValue
+		Issuer     asn1.RawValue
+		Validity   asn1.RawValue
+		Subject    asn1.RawValue
+		PublicKey  asn1.RawValue
+		Extensions asn1.RawValue `asn1:"optional,explicit,tag:3"`
+	}
+
+	_, err := asn1.Unmarshal(v3.cert.RawTBSCertificate, &tbs)
+	require.NoError(t, err)
+
+	v1TBS, err := asn1.Marshal(struct {
+		Serial    *big.Int
+		Algorithm asn1.RawValue
+		Issuer    asn1.RawValue
+		Validity  asn1.RawValue
+		Subject   asn1.RawValue
+		PublicKey asn1.RawValue
+	}{tbs.Serial, tbs.Algorithm, tbs.Issuer, tbs.Validity, tbs.Subject, tbs.PublicKey})
+	require.NoError(t, err)
+
+	digest := sha256.Sum256(v1TBS)
+	sig, err := v3.key.Sign(rand.Reader, digest[:], crypto.SHA256)
+	require.NoError(t, err)
+
+	der, err := asn1.Marshal(struct {
+		TBS       asn1.RawValue
+		Algorithm asn1.RawValue
+		Signature asn1.BitString
+	}{asn1.RawValue{FullBytes: v1TBS}, tbs.Algorithm, asn1.BitString{Bytes: sig, BitLength: len(sig) * 8}})
+	require.NoError(t, err)
+
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	return testCA{
+		cert:    cert,
+		certPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		keyPEM:  v3.keyPEM,
+		key:     v3.key,
+	}
 }
 
 func TestParseBundle(t *testing.T) {

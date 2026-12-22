@@ -81,7 +81,7 @@ The health port SHALL answer `GET /healthz` with 200 while the process is runnin
 - **THEN** `/readyz` answers 503 until the process exits
 
 ### Requirement: Prometheus metrics
-The metrics port SHALL answer `GET /metrics` in the Prometheus text format with controller-runtime's built-in metrics and, per zone: hostnames desired, linked and pending; own leaves and the earliest expiry among them; leaves the current CA didn't sign; expired sibling certificates; Cloudflare calls and errors by operation; reconcile duration; and the adopted re-check cycle length.
+The metrics port SHALL answer `GET /metrics` in the Prometheus text format with controller-runtime's built-in metrics and, per zone: hostnames desired, linked and pending; own leaves other than those Cloudflare lists as deleted, and the earliest expiry among those not being deleted; leaves the current CA didn't sign; expired sibling certificates; Cloudflare calls and errors by operation; reconcile duration; and the adopted re-check cycle length.
 
 #### Scenario: Scrape
 - **WHEN** a scraper requests `/metrics` on the metrics port

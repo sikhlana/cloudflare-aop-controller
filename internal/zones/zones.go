@@ -7,6 +7,7 @@ package zones
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -104,6 +105,20 @@ func (z *Zones) Resolve(hostname string) Resolution {
 	}
 }
 
+// Stale reports whether the last complete listing no longer holds zone as it is: its name is gone, or now names a zone
+// with another ID, as when a zone is deleted and added again. Before the first complete listing nothing is stale.
+func (z *Zones) Stale(zone cloudflare.Zone) bool {
+	listing := z.listing.Load()
+
+	if listing == nil {
+		return false
+	}
+
+	listed, ok := (*listing)[zone.Name]
+
+	return !ok || listed.ID != zone.ID
+}
+
 // Unmanaged returns the recorded zones outside the allowlist: the controller leaves their links and leaves as they
 // are, makes no call there, and reports each once. Without an allowlist every zone is managed.
 func (z *Zones) Unmanaged(recorded []string) []string {
@@ -118,13 +133,15 @@ func (z *Zones) Unmanaged(recorded []string) []string {
 	return out
 }
 
-// Events carries each allowed zone the first time a complete listing holds it, for the controller's channel source.
+// Events carries, for the controller's channel source, each allowed zone a complete listing holds that the complete
+// listing before it didn't hold with that ID, then the zero Zone, marking the listing complete.
 func (z *Zones) Events() <-chan event.TypedGenericEvent[cloudflare.Zone] {
 	return z.events
 }
 
 // Runnable returns the leader-only runnable that lists the zones at once and then every interval. A complete listing
-// replaces the last and sends each allowed zone not sent before; a failed one keeps the last and is logged.
+// replaces the last and sends each allowed zone the last didn't hold with its ID, then the zero Zone; a failed one keeps
+// the last, sends nothing and is logged.
 func (z *Zones) Runnable(interval time.Duration) manager.Runnable {
 	return &lister{zones: z, interval: interval}
 }
@@ -143,7 +160,9 @@ func (l *lister) Start(ctx context.Context) error {
 	ticker := time.NewTicker(l.interval)
 	defer ticker.Stop()
 
-	sent := map[string]bool{}
+	// The zone last sent for each name the last complete listing holds: a name's zone is sent when it's listed again
+	// after a listing without it, or the ID kept for it changes.
+	sent := map[string]cloudflare.Zone{}
 
 	for {
 		l.list(ctx, sent)
@@ -161,7 +180,7 @@ func (*lister) NeedLeaderElection() bool {
 	return true
 }
 
-func (l *lister) list(ctx context.Context, sent map[string]bool) {
+func (l *lister) list(ctx context.Context, sent map[string]cloudflare.Zone) {
 	listed, err := l.zones.lister.ListZones(cloudflare.Periodic(ctx))
 	if err != nil {
 		if ctx.Err() == nil {
@@ -174,22 +193,44 @@ func (l *lister) list(ctx context.Context, sent map[string]bool) {
 
 	listing := make(map[string]cloudflare.Zone, len(listed))
 
+	// A name listed twice keeps its lowest ID, so the listing doesn't follow the order zones come in.
 	for _, zone := range listed {
-		listing[zone.Name] = zone
+		if kept, ok := listing[zone.Name]; !ok || zone.ID < kept.ID {
+			listing[zone.Name] = zone
+		}
 	}
 
 	l.zones.listing.Store(&listing)
 
+	// A name the listing doesn't hold is forgotten, so its zone is sent again when a later listing holds it: a reconcile
+	// in between found it stale and ended its requeues.
+	maps.DeleteFunc(sent, func(name string, _ cloudflare.Zone) bool {
+		_, ok := listing[name]
+
+		return !ok
+	})
+
 	for _, zone := range listed {
-		if sent[zone.Name] || !l.zones.allowed(zone.Name) {
+		if listing[zone.Name] != zone || sent[zone.Name] == zone || !l.zones.allowed(zone.Name) {
 			continue
 		}
 
-		select {
-		case l.zones.events <- event.TypedGenericEvent[cloudflare.Zone]{Object: zone}:
-			sent[zone.Name] = true
-		case <-ctx.Done():
+		if !l.send(ctx, zone) {
 			return
 		}
+
+		sent[zone.Name] = zone
+	}
+
+	l.send(ctx, cloudflare.Zone{})
+}
+
+// send sends zone on the events, returning false if ctx ends first.
+func (l *lister) send(ctx context.Context, zone cloudflare.Zone) bool {
+	select {
+	case l.zones.events <- event.TypedGenericEvent[cloudflare.Zone]{Object: zone}:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }

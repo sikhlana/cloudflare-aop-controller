@@ -299,6 +299,30 @@ func TestListZonesReadsEveryPage(t *testing.T) {
 	assert.Equal(t, []string{"1", "2", "3"}, pages)
 }
 
+// TestListZonesKeepsOneZonePerName keeps one zone per name when the token lists the same domain twice, as for the same
+// domain in two accounts with one pending: the active one, else the lowest ID, whatever order the pages come in.
+func TestListZonesKeepsOneZonePerName(t *testing.T) {
+	listed := []map[string]any{
+		{"id": "zone-b", "name": "example.com", "status": "pending"},
+		{"id": "zone-c", "name": "example.com", "status": "active"},
+		{"id": "zone-e", "name": "example.org", "status": "pending"},
+		{"id": "zone-d", "name": "example.org", "status": "moved"},
+	}
+	want := []cloudflare.Zone{{ID: "zone-c", Name: "example.com"}, {ID: "zone-d", Name: "example.org"}}
+
+	c, _ := serve(t, paged(listed))
+	got, err := c.ListZones(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	slices.Reverse(listed)
+
+	c, _ = serve(t, paged(listed))
+	got, err = c.ListZones(t.Context())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, got, "the same zones in the other order")
+}
+
 func TestListZonesFailsOnAFailedPage(t *testing.T) {
 	zones := make([]map[string]any, 60)
 
@@ -485,8 +509,10 @@ func TestChangeDrivenCallsOvertakePeriodicReads(t *testing.T) {
 		})
 	}
 
-	// The first takes the token at once and the second holds the gate; the other three queue behind it.
-	require.Eventually(t, func() bool { return c.Queued() == 3 }, 5*time.Second, time.Millisecond)
+	// The first takes the token at once and the second holds the gate; the other three queue behind it. Three queued
+	// alone could also mean the first still holds the gate with the fifth not yet arrived, letting the change-driven
+	// read take the gate second, so wait for the server to see the first request too.
+	require.Eventually(t, func() bool { return len(a.seen()) == 1 && c.Queued() == 3 }, 5*time.Second, time.Millisecond)
 
 	wg.Go(func() {
 		_, err := c.ReadHostname(t.Context(), "zone-1", "change.example.com")

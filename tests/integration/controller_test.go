@@ -379,6 +379,7 @@ func TestFailoverVoidsFromTheRecord(t *testing.T) {
 	sc.waitUnlinked(t, www)
 	assert.NotEmpty(t, sc.ownedBy(t, api, "eu-1"))
 	assert.Equal(t, []string{api}, recordedHostnames(t, sc.c, sc.eu))
+	assert.Equal(t, 1, sc.stub.uploads("eu-1"), "the new leader reuses the leaf the old one uploaded")
 }
 
 // TestRouteRemovedWhileStopped removes a hostname while no replica runs: the next leader voids it from the record.

@@ -44,12 +44,18 @@
 - [x] 6.1 Declare the consumer interface (list zones, list certificates, upload, delete, read hostname, write one hostname) with a mockgen directive; verify `make generate` writes the mock and a second run leaves no diff
 - [x] 6.2 Write adapter tests first against an `httptest` server: void sends `enabled: null`; a null `enabled` reads as void, not false; a hostname with no association (404) reads as unlinked, not an error; pagination reads every page; the token header follows a rotated token file; a 429 beyond the deadline fails at the deadline; the limiter holds the rate with a burst of 1; change-driven calls overtake queued periodic reads; no error contains the token; verify they fail
 - [x] 6.3 Implement the adapter over `github.com/cloudflare/cloudflare-go/v7` with the two-lane rate limiter, per-call deadline and token middleware (design.md decision 7), adding the dependencies this group first imports (cloudflare-go/v7 and golang.org/x/time at design.md's versions); verify the 6.2 tests pass and `go mod tidy` leaves no diff
+- [x] 6.4 Review round 9: make `ListZones` keep one zone per name, the active one or else the lowest ID, whatever order the pages come in; verify a test first shows the same zones in two orders giving the same zone
+- [x] 6.5 Review round 10: make `TestChangeDrivenCallsOvertakePeriodicReads` wait until the first request has reached the server before the change-driven read, so a periodic read holds the gate; verify 50 runs under -race pass with the exact position
 
 ## 7. Zones (internal/zones)
 
 - [x] 7.1 Write tests first for longest-suffix resolution, the allowlist (an owning zone outside it is skipped, never reassigned; a zone removed from it gets no calls, keeps its record entries and is reported once), hostnames with no zone, no resolution before the first complete list, and a failed or partial listing keeping the previous list; verify they fail
 - [x] 7.2 Implement zone resolution and the leader-only zone-list runnable that feeds the channel source (design.md decision 6); verify the 7.1 tests pass
 - [x] 7.3 Update DESIGN.md: the Zones input says the allowlist narrows which zones are managed and never reassigns a hostname to a shorter suffix, and Failure modes gains a row for a failed zone listing; verify the wording matches the spec
+- [x] 7.4 Review round 7: send a zone again when a listing holds its name with a new ID, add `Zones.Stale`, follow each complete listing with the zero Zone, and delete `TestEventsCarryTheZone`, which asserted nothing; verify a test first shows a re-added zone sent again and the old ID stale
+- [x] 7.5 Review round 9: keep the lowest ID for a name a listing holds twice, and send a zone only when the ID kept for its name changes; verify a test first shows two orders keeping one zone managed, sent once
+- [x] 7.6 Review round 10: remember the last zone sent per name and send whenever it differs; verify a test first shows a name whose ID goes A, B, A sent each time
+- [x] 7.7 Review round 11: forget, on each complete listing, every name it doesn't hold, so a zone listed again with the same ID after a listing without it is sent again; verify a test first shows such a zone not sent
 
 ## 8. Discovery (internal/discovery)
 
@@ -60,6 +66,8 @@
 
 - [x] 9.1 Write tests first for minting (RSA-2048, end-entity, client auth only, subject, lifetime capped at the CA's expiry, signed by the CA), CA usability (key mismatch, expired CA, CA outside the bundle, empty or unparsable bundle), ownership (own name signed by a previous bundle CA, sibling name, own name outside the bundle, expired own leaf still owned), staleness and freshness; verify they fail
 - [x] 9.2 Implement minting, ownership, staleness and freshness with crypto/x509 (design.md decision 8); verify the 9.1 tests pass
+- [x] 9.3 Review round 7: make `Usable` refuse a CA Secret certificate that isn't a CA (`ErrNotCA`); verify a test first shows such a certificate accepted and what it signs never owned
+- [x] 9.4 Review round 9: check basic constraints and key usage only on version 3 CA certificates, as the signature check does; verify a test first shows a version 1 self-signed CA usable and its leaves owned
 
 ## 10. Link decisions and the record (internal/links)
 
@@ -76,6 +84,12 @@
 - [x] 11.3 Write the Cloudflare stub under `tests/integration` (PEM in lists, link statuses moving from pending deployment to active after a delay, 404 for a hostname with no association, 10-certificate cap, delete refused while linked, scripted 429s and errors); verify a stub self-test covers each behaviour
 - [x] 11.4 Write integration scenarios against envtest and the stub, with scaled-down intervals and an injected clock: link from scratch with the readiness Event; a route deleted and recreated within the re-check interval keeping its link; two controllers (`eu-1`, `us-1`) adopting a link while it deploys, claiming, voiding and re-checking a shared hostname; CA change to completion with the stale-leaf metric reaching 0; restart mid-rotation; failover to a standby that voids from the record; route removed while stopped and voided from the record; a missing bundle making no writes; full zone reported; an expired sibling certificate reported with an Event and never deleted; a link voided by hand relinked at the next resync; after uploads, no Secret or ConfigMap holding a leaf's private key; a long run of failing calls removing nothing; verify each passes with `make test`
 - [x] 11.5 Write `docs/operations.md`, linked from README: CA rotation (stages, what to wait on, the estimate), quota budget, rate budget arithmetic (re-check reads per minute per adopted hostname, resync cost), expired sibling certificates, the live check before the first real zone, and uninstall today; update DESIGN.md's Failure modes with a missing or unreadable bundle row, its live-check line with the three extra reads (never-linked hostname, voided hostname, delete after void), open question 4 to name this change, Shards (first non-stale leaf with room, surplus leaves deleted, rotation target kept), Record (checked on becoming leader) and Status (bundle-problem Events, own leaves and the earliest expiry); verify the doc agrees with DESIGN.md and DESIGN.md with the specs
+- [x] 11.6 Review round 7: drop readiness entries for routes no longer present; never target or delete again an own leaf Cloudflare lists as being deleted, while it still takes a slot; observe the earliest-expiry and re-check-cycle gauges per zone with no series when there's nothing to measure; read change-driven hostnames first and at most `maxPeriodicReads` periodic ones per reconcile, coming back after `minRequeue` while a resync pass has reads left; report skipped hostnames before the bundle check and through a key standing for no zone, enqueued by every watch and every complete listing; drop a zone the listing no longer holds with its ID, and key views by zone ID; verify a test first fails for each
+- [x] 11.7 Review round 7: add the missing scenario tests: each unusable CA uploading nothing and reported, skipped hostnames with no zone managed, only the leader writing and none after its lease is taken, failover uploading nothing, no slot for a rotation, the re-check cycle exceeding the interval, `version` without config, a deleted route voided, a route accepted later, a namespace label removed, a sibling leaf near expiry never deleted, a certificate naming this cluster without a trusted signature reported, and /healthz before the caches sync; verify each passes
+- [x] 11.8 Review round 9: rate-limit Events per reason and message, record one CloudflareError Event per failure rather than per retry, refer to Gateways and routes by UID and resource version from the cache, report skipped hostnames from the no-zone key only, keep a deleted leaf and its slot in the view as being deleted and list the certificates again on the next reconcile, drop a stale zone's observed series, assert exactly 20 periodic reads and the first resync reading every hostname before any write, and bring design.md decisions 6 and 8 and docs/observability.md up to date; verify a test first fails for each bug
+- [x] 11.9 Review round 10: keep listing the certificates each poll while an own leaf is still being deleted; delete again an own leaf whose deletion timed out, never targeting it; compare failures by a stable key and tell Gateways that start serving the zone during a failure; observe every per-zone gauge so a dropped zone loses all its series; reword the operability metrics requirement and decision 6; record why TestProcessLoggers runs once per process; verify a test first fails for each bug
+- [x] 11.10 Review round 11: reconcile a zone listed again after a listing without it; set the relist poll from every certificate listing, a new leader's first included; poll only for an own leaf pending deletion, never one listed as deleted, which still takes its slot; verify a test first fails for each bug
+- [x] 11.11 Review round 12: list the certificates for a leaf pending deletion once per poll, not per reconcile; count an own leaf listed as deleted in neither the leaves nor the previous-CA gauge, and say so in DESIGN.md's retirement condition, docs/operations.md and docs/observability.md; drop a stale zone's view and failure with its series; verify a test first fails for each bug
 
 ## 12. Helm chart (charts/cloudflare-aop-controller)
 
@@ -92,14 +106,14 @@
 
 ## 14. CI permissions (.github)
 
-- [ ] 14.1 Check the finished workflows against release-distribution's "Workflow permissions" scenario and the CI rules: every job has `timeout-minutes`, every workflow a concurrency group and top-level permissions, every third-party action a SHA pin, all jobs feed `CI OK`, and only `release.yaml` grants `packages: write` and runs on `v*` tags only; verify `actionlint` passes on every workflow
+- [x] 14.1 Check the finished workflows against release-distribution's "Workflow permissions" scenario and the CI rules: every job has `timeout-minutes`, every workflow a concurrency group and top-level permissions, every third-party action a SHA pin, all jobs feed `CI OK`, and only `release.yaml` grants `packages: write` and runs on `v*` tags only; verify `actionlint` passes on every workflow
 
 ## 15. Verification chain
 
-- [ ] 15.1 Run `make fix`, `make lint`, `make generate` (no diff), `make test` (integration included), `make test-short`, `make vulncheck` and `go mod tidy` (no diff); verify each exits zero and quote any failure
-- [ ] 15.2 Run `helm lint` and `helm template` on the chart, `goreleaser check`, `actionlint` and `hadolint` on every workflow and Dockerfile; verify each exits zero
-- [ ] 15.3 Run `openspec validate bootstrap-controller --strict`; verify it passes
-- [ ] 15.4 Check `git status` and `git diff --stat` list only the files this change intends, and scan the tree for employer, company or internal names; verify both are clean
+- [x] 15.1 Run `make fix`, `make lint`, `make generate` (no diff), `make test` (integration included), `make test-short`, `make vulncheck` and `go mod tidy` (no diff); verify each exits zero and quote any failure
+- [x] 15.2 Run `helm lint` and `helm template` on the chart, `goreleaser check`, `actionlint` and `hadolint` on every workflow and Dockerfile; verify each exits zero
+- [x] 15.3 Run `openspec validate bootstrap-controller --strict`; verify it passes
+- [x] 15.4 Check `git status` and `git diff --stat` list only the files this change intends, and scan the tree for employer, company or internal names; verify both are clean
 
 ## Workflow follow-up
 

@@ -83,8 +83,12 @@ type controllerConfig struct {
 	cluster        string
 	namespace      string
 	gatewayClasses []string
+	zones          []string
 	resync         time.Duration
 	recheck        time.Duration
+
+	// tokenName, when set, names the token in place of the cluster, so two replicas' calls can be told apart.
+	tokenName string
 }
 
 func (c controllerConfig) resyncOrDefault() time.Duration {
@@ -97,7 +101,7 @@ func (c controllerConfig) recheckOrDefault() time.Duration {
 
 // token is the API token the controller's config gives it, which the stub sees on each of its calls.
 func (c controllerConfig) token() string {
-	return c.cluster + "-token"
+	return cmp.Or(c.tokenName, c.cluster) + "-token"
 }
 
 // writeConfig writes one controller's config file, as an operator would, and returns its path. Each controller reads
@@ -109,6 +113,7 @@ func writeConfig(t *testing.T, c controllerConfig) string {
 cloudflare:
   api_token: %s
   requests_per_second: 200
+  zones: [%s]
 gateways:
   gateway_classes: [%s]
 ca_secret:
@@ -126,7 +131,7 @@ metrics:
 health:
   host: 127.0.0.1
   port: 0
-`, c.cluster, c.token(), strings.Join(c.gatewayClasses, ", "), caSecretName, bundleName, c.namespace,
+`, c.cluster, c.token(), strings.Join(c.zones, ", "), strings.Join(c.gatewayClasses, ", "), caSecretName, bundleName, c.namespace,
 		c.resyncOrDefault(), c.recheckOrDefault())
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -255,6 +260,16 @@ func (r *replica) readiness(t *testing.T) int {
 
 	rec := httptest.NewRecorder()
 	r.probes.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+
+	return rec.Code
+}
+
+// liveness measures liveness through the replica's probes handler.
+func (r *replica) liveness(t *testing.T) int {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	r.probes.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
 
 	return rec.Code
 }

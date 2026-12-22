@@ -46,6 +46,10 @@ type ClusterState interface {
 
 	// PKI reads the CA Secret and the trust bundle.
 	PKI(ctx context.Context) PKI
+
+	// Reference refers to the Gateway or route of kind at key, as an Event's regarding object, with its UID and resource
+	// version from the cache when it's there, so kubectl describe finds the Event.
+	Reference(ctx context.Context, kind string, key types.NamespacedName) *corev1.ObjectReference
 }
 
 // ClusterStateParams is what NewClusterState takes from the graph.
@@ -99,6 +103,34 @@ func (s *clusterState) Desired(ctx context.Context) (discovery.Result, error) {
 		GRPCRoutes: grpcRoutes.Items,
 		Namespaces: namespaces.Items,
 	}), nil
+}
+
+func (s *clusterState) Reference(ctx context.Context, kind string, key types.NamespacedName) *corev1.ObjectReference {
+	ref := &corev1.ObjectReference{
+		APIVersion: gatewayv1.GroupVersion.String(),
+		Kind:       kind,
+		Namespace:  key.Namespace,
+		Name:       key.Name,
+	}
+
+	var obj client.Object
+
+	switch kind {
+	case gatewayKind:
+		obj = &gatewayv1.Gateway{}
+	case discovery.KindHTTPRoute:
+		obj = &gatewayv1.HTTPRoute{}
+	case discovery.KindGRPCRoute:
+		obj = &gatewayv1.GRPCRoute{}
+	default:
+		return ref
+	}
+
+	if err := s.reader.Get(ctx, key, obj); err == nil {
+		ref.UID, ref.ResourceVersion = obj.GetUID(), obj.GetResourceVersion()
+	}
+
+	return ref
 }
 
 func (s *clusterState) PKI(ctx context.Context) PKI {

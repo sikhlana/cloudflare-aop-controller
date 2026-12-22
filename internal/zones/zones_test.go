@@ -57,7 +57,22 @@ func run(t *testing.T, z *zones.Zones) {
 }
 
 // receive returns the zones sent on z's events until none comes before every goroutine in the bubble blocks.
+// It leaves out the zero Zone that marks each complete listing; receiveAll keeps it.
 func receive(t *testing.T, z *zones.Zones) []cloudflare.Zone {
+	t.Helper()
+
+	var got []cloudflare.Zone
+
+	for _, zone := range receiveAll(t, z) {
+		if zone != (cloudflare.Zone{}) {
+			got = append(got, zone)
+		}
+	}
+
+	return got
+}
+
+func receiveAll(t *testing.T, z *zones.Zones) []cloudflare.Zone {
 	t.Helper()
 
 	var got []cloudflare.Zone
@@ -216,6 +231,128 @@ func TestUnmanagedWithoutAnAllowlist(t *testing.T) {
 	assert.Empty(t, z.Unmanaged([]string{"example.com", "example.org"}), "without an allowlist every zone is managed")
 }
 
-func TestEventsCarryTheZone(t *testing.T) {
-	_ = newZones(t, NewMockLister(gomock.NewController(t))).Events()
+// TestZoneAddedAgainWithANewID sends a zone again when a listing holds its name with a new ID, as after it was deleted
+// and added again in Cloudflare, and calls the old one stale.
+func TestZoneAddedAgainWithANewID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		readded := cloudflare.Zone{ID: "zone-com-2", Name: "example.com"}
+
+		lister := NewMockLister(gomock.NewController(t))
+		gomock.InOrder(
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{readded}, nil).AnyTimes(),
+		)
+
+		z := newZones(t, lister)
+		assert.False(t, z.Stale(exampleCom), "nothing is stale before the first listing")
+
+		run(t, z)
+		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z))
+		assert.False(t, z.Stale(exampleCom))
+
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{readded}, receive(t, z), "the new ID is sent")
+		assert.True(t, z.Stale(exampleCom), "the old ID is stale")
+		assert.False(t, z.Stale(readded))
+		assert.True(t, z.Stale(exampleOrg), "a zone the listing doesn't hold is stale")
+	})
+}
+
+// TestCompleteListingsAreMarked follows every complete listing's zones with the zero Zone, so the controller can report
+// what discovery skipped even when no zone is managed, and sends nothing for a failed listing.
+func TestCompleteListingsAreMarked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lister := NewMockLister(gomock.NewController(t))
+		gomock.InOrder(
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return(nil, errors.New("boom")),
+			lister.EXPECT().ListZones(gomock.Any()).Return(nil, nil).AnyTimes(),
+		)
+
+		z := newZones(t, lister)
+		run(t, z)
+
+		assert.Equal(t, []cloudflare.Zone{exampleCom, {}}, receiveAll(t, z))
+
+		time.Sleep(resync)
+		assert.Empty(t, receiveAll(t, z), "a failed listing sends nothing")
+
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{{}}, receiveAll(t, z), "an empty listing is complete too")
+	})
+}
+
+// TestSameNamedZonesKeepOne keeps the lowest ID for a name a listing holds twice, so listings returning the same two
+// zones in opposite orders keep the same zone managed, sent once and never stale.
+func TestSameNamedZonesKeepOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		twin := cloudflare.Zone{ID: "zone-com-2", Name: "example.com"}
+
+		lister := NewMockLister(gomock.NewController(t))
+		gomock.InOrder(
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{twin, exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, twin}, nil).AnyTimes(),
+		)
+
+		z := newZones(t, lister)
+		run(t, z)
+
+		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z))
+		assert.False(t, z.Stale(exampleCom))
+
+		time.Sleep(resync)
+		assert.Empty(t, receive(t, z), "the same zone, so nothing is sent again")
+		assert.False(t, z.Stale(exampleCom))
+		assert.Equal(t, exampleCom, z.Resolve("api.example.com").Zone)
+	})
+}
+
+// TestZoneSentWheneverItsIDChanges sends a zone each time the ID kept for its name changes, back to an earlier one
+// included.
+func TestZoneSentWheneverItsIDChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := cloudflare.Zone{ID: "zone-com-2", Name: "example.com"}
+
+		lister := NewMockLister(gomock.NewController(t))
+		gomock.InOrder(
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{b}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil).AnyTimes(),
+		)
+
+		z := newZones(t, lister)
+		run(t, z)
+
+		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z))
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{b}, receive(t, z))
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z), "back to the first ID, sent again")
+	})
+}
+
+// TestZoneSentAgainAfterAListingWithoutIt sends a zone again, with the same ID, when a complete listing holds it after
+// one that didn't, as when the token briefly lost access to it: the reconcile that found it stale ended its requeues.
+func TestZoneSentAgainAfterAListingWithoutIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lister := NewMockLister(gomock.NewController(t))
+		gomock.InOrder(
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, exampleOrg}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleOrg}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, exampleOrg}, nil).AnyTimes(),
+		)
+
+		z := newZones(t, lister)
+		run(t, z)
+
+		assert.Equal(t, []cloudflare.Zone{exampleCom, exampleOrg}, receive(t, z))
+
+		time.Sleep(resync)
+		assert.Empty(t, receive(t, z), "nothing new")
+		assert.True(t, z.Stale(exampleCom), "the missing zone is stale")
+
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z), "back in the listing, sent again")
+		assert.False(t, z.Stale(exampleCom))
+	})
 }

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,8 +78,21 @@ type world struct {
 	bundle  []leavestest.CA
 
 	bundleErr error
-	desired   map[string]bool
-	allowlist []string
+	caErr     error
+
+	// listed, when set, is the zone list the zone-list runnable completes once before the reconciler starts; listedMu
+	// guards it, set with setListed, while a zone-list runnable runs beside the test.
+	listed   []cloudflare.Zone
+	listedMu sync.Mutex
+	skipped  []discovery.Skipped
+	desired  map[string]bool
+
+	// gatewayOf, when it names a hostname, is the Gateway serving it in place of the public one.
+	gatewayOf map[string]types.NamespacedName
+
+	// slowDeletes keeps a deleted certificate listed as pending deletion, as Cloudflare does while it removes one.
+	slowDeletes bool
+	allowlist   []string
 
 	certs  []cloudflare.Certificate
 	links  map[string]cloudflare.Link
@@ -94,6 +108,7 @@ type world struct {
 	logs   bytes.Buffer
 	reader *sdkmetric.ManualReader
 	rec    *controller.Reconciler
+	zones  *zones.Zones
 }
 
 // newWorld returns an empty zone for cluster eu-1, whose CA Secret holds CA "eu-1 b", with "eu-1 a" (its previous CA)
@@ -133,6 +148,10 @@ func (w *world) start() *world {
 	state := NewMockClusterState(ctrl)
 	state.EXPECT().Desired(gomock.Any()).DoAndReturn(w.desiredResult).AnyTimes()
 	state.EXPECT().PKI(gomock.Any()).DoAndReturn(w.pki).AnyTimes()
+	state.EXPECT().Reference(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, kind string, key types.NamespacedName) *corev1.ObjectReference {
+			return &corev1.ObjectReference{Kind: kind, Namespace: key.Namespace, Name: key.Name}
+		}).AnyTimes()
 
 	record := NewMockRecord(ctrl)
 	record.EXPECT().Load(gomock.Any()).DoAndReturn(w.loadRecord).AnyTimes()
@@ -145,13 +164,26 @@ func (w *world) start() *world {
 		gomock.Any()).Do(w.event).AnyTimes()
 
 	logger := slog.New(slog.NewJSONHandler(&w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	z := zones.New(zones.Params{Lister: cf, Config: cloudflare.Config{Zones: w.allowlist}, Logger: logger})
+
+	w.zones = z
+
+	if w.listed != nil {
+		cf.EXPECT().ListZones(gomock.Any()).DoAndReturn(func(context.Context) ([]cloudflare.Zone, error) {
+			w.listedMu.Lock()
+			defer w.listedMu.Unlock()
+
+			return w.listed, nil
+		}).AnyTimes()
+		w.listOnce(z)
+	}
 
 	rec, err := controller.New(controller.Params{
 		Cloudflare:  cf,
 		State:       state,
 		Record:      record,
 		Events:      events,
-		Zones:       zones.New(zones.Params{Config: cloudflare.Config{Zones: w.allowlist}, Logger: logger}),
+		Zones:       z,
 		ClusterName: clusterName,
 		Leaves:      leaves.Config{Lifetime: lifetime, RenewBefore: renewBefore},
 		Timing:      controller.TimingConfig{ResyncInterval: resync, AdoptedRecheckInterval: recheck},
@@ -167,6 +199,33 @@ func (w *world) start() *world {
 	w.rec = rec
 
 	return w
+}
+
+// listOnce runs the zone-list runnable until its first complete listing is marked, then stops it.
+func (w *world) listOnce(z *zones.Zones) {
+	w.t.Helper()
+
+	ctx, cancel := context.WithCancel(w.t.Context())
+	done := make(chan error, 1)
+
+	go func() { done <- z.Runnable(time.Hour).Start(ctx) }()
+
+	for e := range z.Events() {
+		if e.Object == (cloudflare.Zone{}) {
+			break
+		}
+	}
+
+	cancel()
+	require.NoError(w.t, <-done)
+}
+
+// setListed sets the zone list the zone-list runnable gets from its next listing.
+func (w *world) setListed(listed ...cloudflare.Zone) {
+	w.listedMu.Lock()
+	defer w.listedMu.Unlock()
+
+	w.listed = listed
 }
 
 // reconcile reconciles the zone, requiring it to succeed.
@@ -379,6 +438,39 @@ func (w *world) metrics() map[string][]metricdata.Aggregation {
 	return out
 }
 
+// hasSeries reports whether an instrument has a data point for the zone.
+func (w *world) hasSeries(name string) bool {
+	w.t.Helper()
+
+	for _, data := range w.metrics()[name] {
+		for _, set := range attributeSets(data) {
+			if v, ok := set.Value("zone"); ok && v.AsString() == zoneName {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// floatGauge returns the float gauge's value for the zone, and whether it has one.
+func (w *world) floatGauge(name string) (float64, bool) {
+	w.t.Helper()
+
+	for _, data := range w.metrics()[name] {
+		g, isGauge := data.(metricdata.Gauge[float64])
+		require.True(w.t, isGauge, "%s is a float gauge", name)
+
+		for _, dp := range g.DataPoints {
+			if v, ok := dp.Attributes.Value("zone"); ok && v.AsString() == zoneName {
+				return dp.Value, true
+			}
+		}
+	}
+
+	return 0, false
+}
+
 // gauge returns the int gauge's value for the zone, failing if it has none.
 func (w *world) gauge(name string) int64 {
 	w.t.Helper()
@@ -516,21 +608,37 @@ func (w *world) delete(_ context.Context, _, id string) error {
 
 	require.Empty(w.t, w.linksTo(id), "deleted a certificate hostnames still link to")
 
+	if w.slowDeletes {
+		for i := range w.certs {
+			if w.certs[i].ID == id {
+				w.certs[i].Status = cloudflare.StatusPendingDeletion
+			}
+		}
+
+		return nil
+	}
+
 	w.certs = slices.DeleteFunc(w.certs, func(c cloudflare.Certificate) bool { return c.ID == id })
 
 	return nil
 }
 
 func (w *world) desiredResult(context.Context) (discovery.Result, error) {
-	res := discovery.Result{Zones: map[string]discovery.Zone{}}
+	res := discovery.Result{Zones: map[string]discovery.Zone{}, Skipped: w.skipped}
 
 	var hostnames []discovery.Hostname
 
 	for _, h := range slices.Sorted(maps.Keys(w.desired)) {
+		gw, ok := w.gatewayOf[h]
+
+		if !ok {
+			gw = gateway
+		}
+
 		hostnames = append(hostnames, discovery.Hostname{
 			Name:     h,
 			Routes:   []discovery.RouteRef{webRoute},
-			Gateways: []types.NamespacedName{gateway},
+			Gateways: []types.NamespacedName{gw},
 		})
 	}
 
@@ -542,6 +650,10 @@ func (w *world) desiredResult(context.Context) (discovery.Result, error) {
 }
 
 func (w *world) pki(context.Context) controller.PKI {
+	if w.caErr != nil {
+		return controller.PKI{CAErr: w.caErr, Bundle: leavestest.Bundle(w.t, w.bundle...)}
+	}
+
 	if w.bundleErr != nil {
 		return controller.PKI{CA: w.ca.Parse(w.t), BundleErr: w.bundleErr}
 	}

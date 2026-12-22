@@ -29,23 +29,26 @@ const controllerName = "zones"
 
 // SetupWithManager registers the zone controller and the zone-list runnable with the manager. Its workqueue keys are
 // zones, fed by the zone list's channel and by every watched object: any change to a Gateway, GatewayClass, route,
-// Namespace, the CA Secret or the bundle ConfigMap enqueues every managed zone. Like the manager's every controller,
-// it warms up on standbys, so their caches sync before they lead.
+// Namespace, the CA Secret or the bundle ConfigMap enqueues every managed zone, and the key standing for no zone. Like
+// the manager's every controller, it warms up on standbys, so their caches sync before they lead.
 func (r *Reconciler) SetupWithManager(mgr manager.Manager, z *zones.Zones) error {
-	known := &zoneSet{zones: map[cloudflare.Zone]bool{}}
+	known := &zoneSet{zones: map[string]cloudflare.Zone{}}
 
 	listed := source.TypedChannel[cloudflare.Zone, cloudflare.Zone](z.Events(),
 		handler.TypedFuncs[cloudflare.Zone, cloudflare.Zone]{
 			GenericFunc: func(_ context.Context, e event.TypedGenericEvent[cloudflare.Zone],
 				q workqueue.TypedRateLimitingInterface[cloudflare.Zone],
 			) {
-				known.add(e.Object)
+				if e.Object != noZone {
+					known.add(e.Object)
+				}
+
 				q.Add(e.Object)
 			},
 		})
 
 	everyZone := handler.TypedEnqueueRequestsFromMapFunc(func(context.Context, client.Object) []cloudflare.Zone {
-		return known.list()
+		return append(known.list(), noZone)
 	})
 
 	logger := mgr.GetLogger().WithValues("controller", controllerName)
@@ -88,17 +91,18 @@ func (r *Reconciler) SetupWithManager(mgr manager.Manager, z *zones.Zones) error
 	return nil
 }
 
-// zoneSet holds every managed zone the zone list has sent, for the watches to enqueue.
+// zoneSet holds every managed zone the zone list has sent, by name, for the watches to enqueue: a zone sent again with
+// a new ID replaces the old.
 type zoneSet struct {
 	mu    sync.Mutex
-	zones map[cloudflare.Zone]bool
+	zones map[string]cloudflare.Zone
 }
 
 func (s *zoneSet) add(zone cloudflare.Zone) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.zones[zone] = true
+	s.zones[zone.Name] = zone
 }
 
 func (s *zoneSet) list() []cloudflare.Zone {
@@ -106,7 +110,7 @@ func (s *zoneSet) list() []cloudflare.Zone {
 	defer s.mu.Unlock()
 
 	return slices.SortedFunc(
-		maps.Keys(s.zones),
+		maps.Values(s.zones),
 		func(a, b cloudflare.Zone) int { return strings.Compare(a.Name, b.Name) },
 	)
 }

@@ -33,6 +33,10 @@ const (
 
 	// minRequeue is the soonest a reconcile asks to come back, when work is already due.
 	minRequeue = time.Second
+
+	// maxPeriodicReads bounds the resync and adopted re-check reads one reconcile makes; the rest wait for the next,
+	// minRequeue later, so a change that arrives meanwhile isn't held behind the whole pass.
+	maxPeriodicReads = 20
 )
 
 // leaf is a certificate in the zone, parsed when it can be.
@@ -60,9 +64,17 @@ type zoneView struct {
 	// deploying holds when each own link not yet active was last read or written.
 	deploying map[string]time.Time
 
-	// complete is set once a full resync has read every hostname this leadership; resyncedAt is when the last one did.
-	complete   bool
-	resyncedAt time.Time
+	// complete is set once a full resync has read every hostname this leadership; resyncedAt is when the last resync
+	// pass started that has finished. pass holds the hostnames the resync pass in progress hasn't read yet, and
+	// passStarted when it started.
+	complete    bool
+	resyncedAt  time.Time
+	pass        map[string]bool
+	passStarted time.Time
+
+	// relistAt, while an own leaf is pending deletion, is when the certificates are listed again: one poll after the
+	// listing that showed it, or after this cluster deleted it, until a listing shows the slot freed. Zero otherwise.
+	relistAt time.Time
 
 	// fullReported and stalledReported are set while a full zone is reported; noted holds the certificates reported.
 	fullReported    bool
@@ -109,7 +121,7 @@ func (r *Reconciler) newRun(zone cloudflare.Zone, desired discovery.Result, bund
 		r:       r,
 		zone:    zone,
 		cf:      &metered{next: r.cloudflare, calls: r.metrics.calls, zone: zone.Name},
-		view:    r.view(zone.Name),
+		view:    r.view(zone.ID),
 		log:     r.logger.With(slog.String("zone", zone.Name)),
 		now:     now,
 		policy:  leaves.Policy{Name: r.name, Bundle: bundle, RenewBefore: r.leaves.RenewBefore},
@@ -144,20 +156,8 @@ func (z *zoneRun) reconcile(ctx context.Context) (reconcile.Result, error) {
 
 	z.trackUndesired()
 
-	resync := !z.view.complete || !z.now.Before(z.view.resyncedAt.Add(z.r.timing.ResyncInterval))
-
-	if resync {
-		if err := z.listCertificates(ctx); err != nil {
-			return reconcile.Result{}, err
-		}
-	}
-
-	if err := z.handleHostnames(ctx, resync); err != nil {
+	if err := z.handleHostnames(ctx); err != nil {
 		return reconcile.Result{}, err
-	}
-
-	if resync {
-		z.view.resyncedAt = z.now
 	}
 
 	if err := z.deleteUnused(ctx); err != nil {
@@ -198,6 +198,7 @@ func (z *zoneRun) trackUndesired() {
 	}
 }
 
+// listCertificates lists the zone's certificates into the view, and sets relistAt while an own leaf is pending deletion.
 func (z *zoneRun) listCertificates(ctx context.Context) error {
 	certs, err := z.cf.ListCertificates(cloudflare.Periodic(ctx), z.zone.ID)
 	if err != nil {
@@ -216,38 +217,83 @@ func (z *zoneRun) listCertificates(ctx context.Context) error {
 		z.view.certs = append(z.view.certs, l)
 	}
 
+	z.view.relistAt = time.Time{}
+
+	// A leaf listed as deleted never changes state, so only one pending deletion is worth listing again for.
+	if slices.ContainsFunc(z.ownLeaves(), func(l *leaf) bool { return l.Status == cloudflare.StatusPendingDeletion }) {
+		z.view.relistAt = z.now.Add(z.r.poll)
+	}
+
 	return nil
 }
 
-// handleHostnames reads and acts on each hostname that needs it. The first resync of a leadership reads every hostname
-// before acting on any, so claims see how full each leaf is; it then re-reads each hostname it writes. Later
-// reconciles read each hostname just before acting on it, against the view's counts.
-func (z *zoneRun) handleHostnames(ctx context.Context, resync bool) error {
+// handleHostnames reads and acts on each hostname that needs it. The first resync of a leadership lists the
+// certificates and reads every hostname before acting on any, so claims see how full each leaf is; it then re-reads
+// each hostname it writes. Later reconciles read each hostname just before acting on it, against the view's counts:
+// change-driven reads first, then up to maxPeriodicReads of the resync pass in progress, started with a certificate
+// list when a resync is due, and of the adopted re-checks due.
+func (z *zoneRun) handleHostnames(ctx context.Context) error {
 	if !z.view.complete {
-		names := z.known()
-
-		for _, h := range names {
-			if _, err := z.read(ctx, h, true); err != nil {
-				return err
-			}
-		}
-
-		z.view.complete = true
-
-		for _, h := range names {
-			if err := z.settle(ctx, h); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return z.firstResync(ctx)
 	}
 
-	for _, item := range z.toRead(resync) {
-		if err := z.handle(ctx, item.hostname, item.periodic, nil); err != nil {
+	startPass := len(z.view.pass) == 0 && !z.now.Before(z.view.resyncedAt.Add(z.r.timing.ResyncInterval))
+
+	relist := !z.view.relistAt.IsZero() && !z.now.Before(z.view.relistAt)
+
+	if startPass || relist {
+		if err := z.listCertificates(ctx); err != nil {
 			return err
 		}
 	}
+
+	if startPass {
+		z.view.pass, z.view.passStarted = map[string]bool{}, z.now
+
+		for _, h := range z.known() {
+			z.view.pass[h] = true
+		}
+	}
+
+	for _, item := range z.toRead() {
+		if err := z.handle(ctx, item.hostname, item.periodic, nil); err != nil {
+			return err
+		}
+
+		delete(z.view.pass, item.hostname)
+	}
+
+	if len(z.view.pass) == 0 && !z.view.passStarted.IsZero() {
+		z.view.resyncedAt, z.view.passStarted = z.view.passStarted, time.Time{}
+	}
+
+	return nil
+}
+
+// firstResync lists the certificates and reads every desired and recorded hostname, then acts on each, reading again
+// each one it writes.
+func (z *zoneRun) firstResync(ctx context.Context) error {
+	if err := z.listCertificates(ctx); err != nil {
+		return err
+	}
+
+	names := z.known()
+
+	for _, h := range names {
+		if _, err := z.read(ctx, h, true); err != nil {
+			return err
+		}
+	}
+
+	z.view.complete = true
+
+	for _, h := range names {
+		if err := z.settle(ctx, h); err != nil {
+			return err
+		}
+	}
+
+	z.view.resyncedAt = z.now
 
 	return nil
 }
@@ -268,20 +314,11 @@ type readItem struct {
 	periodic bool
 }
 
-// toRead returns the hostnames this reconcile reads, change-driven ones first: on a resync every desired and recorded
-// hostname; otherwise each newly desired hostname, each void due, each link written and not yet active whose poll is
-// due, each pending hostname when a leaf could now take it, and each adopted link whose re-check is due.
-func (z *zoneRun) toRead(resync bool) []readItem {
-	if resync {
-		var items []readItem
-
-		for _, h := range z.known() {
-			items = append(items, readItem{hostname: h, periodic: true})
-		}
-
-		return items
-	}
-
+// toRead returns the hostnames this reconcile reads. First, change-driven: each newly desired hostname, each void due,
+// each link written and not yet active whose poll is due, and each pending hostname when a leaf could now take it.
+// Then, periodic and at most maxPeriodicReads: the resync pass's unread hostnames, then the adopted links whose
+// re-check is due.
+func (z *zoneRun) toRead() []readItem {
 	changed := map[string]bool{}
 	placeable := z.placeable()
 
@@ -314,13 +351,50 @@ func (z *zoneRun) toRead(resync bool) []readItem {
 		items = append(items, readItem{hostname: h})
 	}
 
-	for _, h := range slices.Sorted(maps.Keys(z.view.adopted)) {
-		if !changed[h] && !z.now.Before(z.view.adopted[h].Add(z.r.timing.AdoptedRecheckInterval)) {
+	periodic := 0
+
+	for _, h := range append(z.unreadInPass(), z.dueRechecks()...) {
+		if periodic == maxPeriodicReads {
+			break
+		}
+
+		if !changed[h] {
+			changed[h] = true
+			periodic++
+
 			items = append(items, readItem{hostname: h, periodic: true})
 		}
 	}
 
 	return items
+}
+
+// unreadInPass returns the resync pass's hostnames not read yet that are still desired or recorded, sorted.
+func (z *zoneRun) unreadInPass() []string {
+	var out []string
+
+	for _, h := range slices.Sorted(maps.Keys(z.view.pass)) {
+		if _, desired := z.desired[h]; desired || z.recorded[h] {
+			out = append(out, h)
+		} else {
+			delete(z.view.pass, h)
+		}
+	}
+
+	return out
+}
+
+// dueRechecks returns the adopted links whose re-check is due, sorted.
+func (z *zoneRun) dueRechecks() []string {
+	var out []string
+
+	for _, h := range slices.Sorted(maps.Keys(z.view.adopted)) {
+		if !z.now.Before(z.view.adopted[h].Add(z.r.timing.AdoptedRecheckInterval)) {
+			out = append(out, h)
+		}
+	}
+
+	return out
 }
 
 // read reads a hostname's link into the view.
@@ -593,7 +667,7 @@ func (z *zoneRun) deleteUnused(ctx context.Context) error {
 	deploying := z.anyDeploying()
 
 	for _, l := range z.ownLeaves() {
-		if z.count(l.ID) > 0 || l == target {
+		if z.count(l.ID) > 0 || l == target || dying(l) {
 			continue
 		}
 
@@ -607,7 +681,9 @@ func (z *zoneRun) deleteUnused(ctx context.Context) error {
 			return err
 		}
 
-		z.view.certs = slices.DeleteFunc(z.view.certs, func(c *leaf) bool { return c == l })
+		// Cloudflare lists it as being deleted for a while, still taking its slot; the next listing says when it's gone.
+		l.Status = cloudflare.StatusPendingDeletion
+		z.view.relistAt = z.now.Add(z.r.poll)
 
 		msg := "deleted surplus leaf"
 
@@ -629,7 +705,7 @@ func (z *zoneRun) rotate(ctx context.Context) error {
 		return nil
 	}
 
-	if slices.ContainsFunc(z.ownLeaves(), func(l *leaf) bool { return z.stale(l) && z.count(l.ID) == 0 }) {
+	if slices.ContainsFunc(z.ownLeaves(), func(l *leaf) bool { return z.stale(l) && z.count(l.ID) == 0 && !dying(l) }) {
 		return nil
 	}
 
@@ -676,7 +752,7 @@ func (z *zoneRun) rotating() *leaf {
 	}
 
 	for _, l := range z.byExpiry(z.ownLeaves()) {
-		if z.stale(l) && z.count(l.ID) > 0 {
+		if z.stale(l) && z.count(l.ID) > 0 && !dying(l) {
 			return l
 		}
 	}
@@ -814,8 +890,27 @@ func (z *zoneRun) stale(l *leaf) bool {
 	return z.ca != nil && z.policy.Stale(l.cert, *z.ca, z.now)
 }
 
-// current reports whether an own leaf may take hostnames: not stale or, without a usable CA, not expired.
+// dying reports whether Cloudflare lists a certificate as pending deletion or deleted. While listed it still takes one
+// of the zone's slots, but takes no hostname and isn't deleted again.
+func dying(l *leaf) bool {
+	switch l.Status {
+	case cloudflare.StatusPendingDeletion, cloudflare.StatusDeleted:
+		return true
+	case cloudflare.StatusInitializing, cloudflare.StatusPendingDeployment, cloudflare.StatusActive,
+		cloudflare.StatusDeploymentTimedOut, cloudflare.StatusDeletionTimedOut:
+		return false
+	default:
+		return false
+	}
+}
+
+// current reports whether an own leaf may take hostnames: not being deleted, nor its deletion timed out, and not stale
+// or, without a usable CA, not expired.
 func (z *zoneRun) current(l *leaf) bool {
+	if dying(l) || l.Status == cloudflare.StatusDeletionTimedOut {
+		return false
+	}
+
 	if z.ca == nil {
 		return z.now.Before(l.cert.NotAfter)
 	}
@@ -857,7 +952,7 @@ func (z *zoneRun) reportZone(ctx context.Context) {
 
 		z.log.WarnContext(ctx, "the zone has no free certificate slot; hostnames wait unlinked",
 			slog.Int("pending", len(z.pending)))
-		z.r.warnGateways(gateways, "ZoneFull", "Mint",
+		z.r.warnGateways(ctx, gateways, "ZoneFull", "Mint",
 			"zone %s holds %d hostname certificates, so %d hostnames wait unlinked; nothing is deleted to make room",
 			z.zone.Name, maxCertificates, len(z.pending))
 	case !z.full && len(z.pending) == 0:
@@ -871,7 +966,7 @@ func (z *zoneRun) reportZone(ctx context.Context) {
 	switch {
 	case z.stalled && !z.view.stalledReported:
 		z.log.WarnContext(ctx, "the zone has no free certificate slot for a rotation; the old leaf stays linked")
-		z.r.warnGateways(z.gateways, "ZoneFull", "Rotate",
+		z.r.warnGateways(ctx, z.gateways, "ZoneFull", "Rotate",
 			"zone %s holds %d hostname certificates, so a stale leaf can't be rotated and stays linked; nothing is "+
 				"deleted to make room", z.zone.Name, maxCertificates)
 	case !z.stalled:
@@ -892,7 +987,7 @@ func (z *zoneRun) reportZone(ctx context.Context) {
 			z.view.noted[l.ID] = true
 			z.log.WarnContext(ctx, "the zone holds an expired sibling certificate; it is never deleted",
 				slog.String("certificate_id", l.ID), slog.Time("expired", l.cert.NotAfter))
-			z.r.warnGateways(z.gateways, "SiblingCertificateExpired", "Link",
+			z.r.warnGateways(ctx, z.gateways, "SiblingCertificateExpired", "Link",
 				"zone %s holds a sibling cluster's certificate that expired at %s; it pins a certificate slot and is "+
 					"never deleted", z.zone.Name, l.cert.NotAfter.UTC().Format(time.RFC3339))
 		case l.cert.Subject.CommonName == string(z.r.name) && !z.policy.Trusted(l.cert):
@@ -907,8 +1002,13 @@ func (z *zoneRun) reportZone(ctx context.Context) {
 }
 
 // requeueAfter returns how long until the zone's next timed work: the resync, an adopted re-check, a void, a poll of a
-// link not yet active, or the renewal point of an own leaf the current CA outlives.
+// link not yet active, or the renewal point of an own leaf the current CA outlives; or minRequeue while a periodic pass
+// has reads left.
 func (z *zoneRun) requeueAfter() time.Duration {
+	if len(z.view.pass) > 0 {
+		return minRequeue
+	}
+
 	next := z.view.resyncedAt.Add(z.r.timing.ResyncInterval)
 
 	earlier := func(t time.Time) {
@@ -929,9 +1029,13 @@ func (z *zoneRun) requeueAfter() time.Duration {
 		earlier(at.Add(z.r.poll))
 	}
 
+	if !z.view.relistAt.IsZero() {
+		earlier(z.view.relistAt)
+	}
+
 	if z.ca != nil {
 		for _, l := range z.ownLeaves() {
-			if !z.stale(l) && z.ca.Certificate.NotAfter.After(l.cert.NotAfter) {
+			if z.current(l) && z.ca.Certificate.NotAfter.After(l.cert.NotAfter) {
 				earlier(l.cert.NotAfter.Add(-z.r.leaves.RenewBefore))
 			}
 		}

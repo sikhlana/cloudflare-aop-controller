@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -24,6 +25,10 @@ import (
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/leaves"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/zones"
 )
+
+// noZone is the workqueue key that stands for no zone: every watched change and every complete zone listing enqueues
+// it, and its reconcile only reports the hostnames discovery skipped, so they're reported with no zone managed.
+var noZone = cloudflare.Zone{}
 
 // The problems reported once until they change, by kind.
 const (
@@ -79,6 +84,16 @@ type Reconciler struct {
 	skipped  map[discovery.Skipped]bool
 	active   map[string]bool
 	ready    map[discovery.RouteRef]bool
+	series   map[string]*zoneSeries
+
+	// failures holds, by zone ID, the failure last reported and the Gateways told of it, cleared by a clean reconcile.
+	failures map[string]*failure
+}
+
+// failure is a zone's ongoing failure: its stable key, and the Gateways told of it.
+type failure struct {
+	key  string
+	told map[types.NamespacedName]bool
 }
 
 // New returns a Reconciler with nothing loaded: each zone's first reconcile on the leader loads the record, once, and
@@ -89,7 +104,7 @@ func New(p Params) (*Reconciler, error) {
 		return nil, err
 	}
 
-	return &Reconciler{
+	r := &Reconciler{
 		cloudflare: p.Cloudflare,
 		state:      p.State,
 		record:     p.Record,
@@ -108,7 +123,16 @@ func New(p Params) (*Reconciler, error) {
 		skipped:    map[discovery.Skipped]bool{},
 		active:     map[string]bool{},
 		ready:      map[discovery.RouteRef]bool{},
-	}, nil
+		series:     map[string]*zoneSeries{},
+		failures:   map[string]*failure{},
+	}
+
+	if _, regErr := m.meter.RegisterCallback(r.observe, m.desired, m.linked, m.pending, m.leaves, m.previousCA,
+		m.siblingExpired, m.earliestExpiry, m.recheckCycle); regErr != nil {
+		return nil, fmt.Errorf("registering the observed gauges: %w", regErr)
+	}
+
+	return r, nil
 }
 
 // Reconcile brings zone's links and this cluster's leaves there in step with the desired hostnames. It stops at the
@@ -123,6 +147,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, zone cloudflare.Zone) (recon
 	desired, err := r.state.Desired(ctx)
 	if err != nil {
 		return reconcile.Result{}, err
+	}
+
+	// Skipped hostnames are reported from the no-zone key alone, which every watched change and every complete zone
+	// listing enqueue, so they need no managed zone, Cloudflare call or bundle, and the workqueue runs one at a time.
+	if zone == noZone {
+		r.reportSkipped(ctx, desired.Skipped)
+
+		return reconcile.Result{}, nil
+	}
+
+	if r.zones.Stale(zone) {
+		r.logger.DebugContext(ctx, "dropping a zone the zone list no longer holds with this ID",
+			slog.String("zone", zone.Name), slog.String("zone_id", zone.ID))
+		r.dropZone(zone)
+
+		return reconcile.Result{}, nil
 	}
 
 	gateways := allGateways(desired)
@@ -144,19 +184,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, zone cloudflare.Zone) (recon
 		return reconcile.Result{}, err
 	}
 
-	r.reportSkipped(ctx, desired.Skipped)
-
 	run := r.newRun(zone, desired, pki.Bundle, ca, now)
 	res, err := run.reconcile(ctx)
 
 	r.recordMetrics(ctx, run, pki, err, time.Since(began))
-	r.reportReady(run, desired)
+	r.reportReady(ctx, run, desired)
 
 	if err != nil {
 		r.reportFailure(ctx, run, err)
 
 		return reconcile.Result{}, err
 	}
+
+	r.mu.Lock()
+	delete(r.failures, zone.ID)
+	r.mu.Unlock()
 
 	return res, nil
 }
@@ -223,7 +265,8 @@ func (r *Reconciler) loadRecord(ctx context.Context) error {
 	return nil
 }
 
-// view returns the zone's view, creating it on the zone's first reconcile.
+// view returns the zone's view, by its ID, creating it on the zone's first reconcile; a zone added again with a new ID,
+// or listed again after being dropped as stale, starts afresh.
 func (r *Reconciler) view(zone string) *zoneView {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -236,6 +279,21 @@ func (r *Reconciler) view(zone string) *zoneView {
 	}
 
 	return v
+}
+
+// dropZone forgets a stale zone's view and ongoing failure, so a zone listed again with the same ID starts afresh with
+// a full resync and reports a failure anew, and its series, unless a zone of the same name with another ID has taken
+// them over.
+func (r *Reconciler) dropZone(zone cloudflare.Zone) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	delete(r.views, zone.ID)
+	delete(r.failures, zone.ID)
+
+	if s := r.series[zone.Name]; s != nil && s.zoneID == zone.ID {
+		delete(r.series, zone.Name)
+	}
 }
 
 // reportOnce records an Event on each Gateway, and logs it, unless the same problem was reported last.
@@ -253,7 +311,7 @@ func (r *Reconciler) reportOnce(ctx context.Context, kind, value string, gateway
 
 	r.logger.WarnContext(ctx, "reporting a problem to the opted-in Gateways", slog.String("reason", reason),
 		slog.String("detail", fmt.Sprintf(note, args...)))
-	r.warnGateways(gateways, reason, action, note, args...)
+	r.warnGateways(ctx, gateways, reason, action, note, args...)
 }
 
 // clearReport forgets a problem once it's resolved, so it's reported again if it comes back.
@@ -297,14 +355,14 @@ func (r *Reconciler) reportSkipped(ctx context.Context, skipped []discovery.Skip
 		}
 
 		r.logger.DebugContext(ctx, "skipping hostname", slog.String("hostname", s.Hostname), slog.String("reason", why))
-		r.events.Eventf(routeRef(s.Route), nil, corev1.EventTypeWarning, "HostnameSkipped", "Link",
+		r.events.Eventf(r.routeRef(ctx, s.Route), nil, corev1.EventTypeWarning, "HostnameSkipped", "Link",
 			"hostname %s can't be linked: %s", s.Hostname, why)
 	}
 }
 
 // reportReady records an Event on each route of the zone once every desired hostname it serves, in any zone, is
 // linked and active.
-func (r *Reconciler) reportReady(run *zoneRun, desired discovery.Result) {
+func (r *Reconciler) reportReady(ctx context.Context, run *zoneRun, desired discovery.Result) {
 	routes := map[discovery.RouteRef][]string{}
 	all := map[string]bool{}
 
@@ -325,6 +383,11 @@ func (r *Reconciler) reportReady(run *zoneRun, desired discovery.Result) {
 	}
 
 	maps.DeleteFunc(r.active, func(h string, _ bool) bool { return !all[h] })
+	maps.DeleteFunc(r.ready, func(route discovery.RouteRef, _ bool) bool {
+		_, ok := routes[route]
+
+		return !ok
+	})
 
 	var ready []discovery.RouteRef
 
@@ -347,7 +410,7 @@ func (r *Reconciler) reportReady(run *zoneRun, desired discovery.Result) {
 	r.mu.Unlock()
 
 	for _, route := range ready {
-		r.events.Eventf(routeRef(route), nil, corev1.EventTypeNormal, "HostnamesReady", "Link",
+		r.events.Eventf(r.routeRef(ctx, route), nil, corev1.EventTypeNormal, "HostnamesReady", "Link",
 			"every hostname the route serves is linked and active in Cloudflare")
 	}
 }
@@ -361,21 +424,82 @@ func (r *Reconciler) reportFailure(ctx context.Context, run *zoneRun, err error)
 		return
 	}
 
+	// One Event per failure and Gateway, not per retry: a Gateway that starts serving the zone meanwhile is told too.
+	key := failureKey(err)
+
+	r.mu.Lock()
+
+	f := r.failures[run.zone.ID]
+
+	if f == nil || f.key != key {
+		f = &failure{key: key, told: map[types.NamespacedName]bool{}}
+		r.failures[run.zone.ID] = f
+	}
+
+	var untold []types.NamespacedName
+
+	for _, gw := range run.gateways {
+		if !f.told[gw] {
+			f.told[gw] = true
+			untold = append(untold, gw)
+		}
+	}
+
+	r.mu.Unlock()
+
+	if len(untold) == 0 {
+		return
+	}
+
 	if cfErr, ok := errors.AsType[*cloudflare.Error](err); ok && cfErr.StatusCode == http.StatusForbidden {
-		r.warnGateways(run.gateways, "TokenCannotWrite", "Link",
+		r.warnGateways(ctx, untold, "TokenCannotWrite", "Link",
 			"the API token isn't allowed to change zone %s, so nothing was changed there: %v", run.zone.Name, err)
 
 		return
 	}
 
-	r.warnGateways(run.gateways, "CloudflareError", "Link",
+	r.warnGateways(ctx, untold, "CloudflareError", "Link",
 		"a Cloudflare call in zone %s failed and will be retried; nothing was removed: %v", run.zone.Name, err)
 }
 
+// failureKey names a failed call stably across its retries: the operation and, for an error Cloudflare answered, the
+// status and its error codes, or else the kind of error, never its full text, which can change per attempt (a local
+// port, a timestamp).
+func failureKey(err error) string {
+	op := ""
+
+	if ce, ok := errors.AsType[*callError](err); ok {
+		op = ce.op
+	}
+
+	if cfErr, ok := errors.AsType[*cloudflare.Error](err); ok {
+		codes := make([]string, 0, len(cfErr.Messages))
+
+		for _, m := range cfErr.Messages {
+			code, _, _ := strings.Cut(m, " ")
+			codes = append(codes, code)
+		}
+
+		return fmt.Sprintf("%s %d %s", op, cfErr.StatusCode, strings.Join(codes, ","))
+	}
+
+	if _, ok := errors.AsType[net.Error](err); ok {
+		return op + " network"
+	}
+
+	if errors.Is(err, context.DeadlineExceeded) {
+		return op + " deadline"
+	}
+
+	return op + " other"
+}
+
 // warnGateways records a warning Event on each Gateway.
-func (r *Reconciler) warnGateways(gateways []types.NamespacedName, reason, action, note string, args ...any) {
+func (r *Reconciler) warnGateways(ctx context.Context, gateways []types.NamespacedName, reason, action, note string,
+	args ...any,
+) {
 	for _, gw := range gateways {
-		r.events.Eventf(gatewayRef(gw), nil, corev1.EventTypeWarning, reason, action, note, args...)
+		r.events.Eventf(r.gatewayRef(ctx, gw), nil, corev1.EventTypeWarning, reason, action, note, args...)
 	}
 }
 

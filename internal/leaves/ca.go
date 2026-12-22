@@ -44,6 +44,10 @@ var (
 
 	// ErrCANotInBundle is a CA the trusted-siblings bundle doesn't hold, whose leaves origins would refuse.
 	ErrCANotInBundle = errors.New("the trust bundle doesn't hold the CA certificate")
+
+	// ErrNotCA is a CA Secret whose version 3 certificate isn't a CA: no basic constraints marking it one, or a key usage
+	// without certificate signing. A leaf it signs fails every signature check, so it would never be recognised as own.
+	ErrNotCA = errors.New("the certificate isn't a CA")
 )
 
 // CA is the cluster CA, from the CA Secret: its certificate and the key that signs this cluster's new leaves.
@@ -74,9 +78,17 @@ func ParseCA(certPEM, keyPEM []byte) (CA, error) {
 	return CA{Certificate: cert, key: key}, nil
 }
 
-// Usable returns nil when ca may mint at now: its certificate hasn't expired and the bundle holds it. Minting with a
-// CA the bundle doesn't hold would upload leaves the origins refuse.
+// Usable returns nil when ca may mint at now: its certificate is a CA, hasn't expired, and the bundle holds it. Minting
+// with a CA the bundle doesn't hold would upload leaves the origins refuse.
 func Usable(ca CA, bundle Bundle, now time.Time) error {
+	cert := ca.Certificate
+
+	// As CheckSignatureFrom, which ownership uses, only a version 3 certificate's extensions can rule it out.
+	if cert.Version == 3 &&
+		(!cert.BasicConstraintsValid || !cert.IsCA || (cert.KeyUsage != 0 && cert.KeyUsage&x509.KeyUsageCertSign == 0)) {
+		return ErrNotCA
+	}
+
 	if !now.Before(ca.Certificate.NotAfter) {
 		return ErrCAExpired
 	}

@@ -16,6 +16,8 @@ import (
 	controller "go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
 	discovery "go.saifmahmud.name/cloudflare-aop-controller/internal/discovery"
 	gomock "go.uber.org/mock/gomock"
+	v1 "k8s.io/api/core/v1"
+	types "k8s.io/apimachinery/pkg/types"
 )
 
 // MockClusterState is a mock of ClusterState interface.
@@ -69,4 +71,18 @@ func (m *MockClusterState) PKI(ctx context.Context) controller.PKI {
 func (mr *MockClusterStateMockRecorder) PKI(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PKI", reflect.TypeOf((*MockClusterState)(nil).PKI), ctx)
+}
+
+// Reference mocks base method.
+func (m *MockClusterState) Reference(ctx context.Context, kind string, key types.NamespacedName) *v1.ObjectReference {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Reference", ctx, kind, key)
+	ret0, _ := ret[0].(*v1.ObjectReference)
+	return ret0
+}
+
+// Reference indicates an expected call of Reference.
+func (mr *MockClusterStateMockRecorder) Reference(ctx, kind, key any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reference", reflect.TypeOf((*MockClusterState)(nil).Reference), ctx, kind, key)
 }

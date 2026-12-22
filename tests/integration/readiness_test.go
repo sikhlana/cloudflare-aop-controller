@@ -16,6 +16,7 @@ func TestReadinessFollowsTheManager(t *testing.T) {
 
 	leader := startReplica(t, file)
 	assert.Equal(t, http.StatusServiceUnavailable, leader.readiness(t), "ready before the manager started")
+	assert.Equal(t, http.StatusOK, leader.liveness(t), "live before the caches sync")
 
 	leader.release()
 	require.Eventually(t, leader.elected, eventually, 50*time.Millisecond, "the first replica never led")
