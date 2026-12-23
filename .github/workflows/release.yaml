@@ -18,6 +18,9 @@ concurrency:
 
 env:
   GOTOOLCHAIN: local
+  # mise installs only what mise.lock records, and re-checks provenance for every tool that publishes it.
+  MISE_LOCKED: "1"
+  MISE_LOCKED_VERIFY_PROVENANCE: "1"
   IMAGE: ghcr.io/sikhlana/cloudflare-aop-controller
   CHARTS: oci://ghcr.io/sikhlana/charts
 
@@ -34,6 +37,8 @@ jobs:
       # Keyless signing and the provenance attestation, with this workflow's OIDC identity.
       id-token: write
       attestations: write
+      # The guard reads CI OK's check run on the tagged commit.
+      checks: read
     steps:
       - name: Check Out Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,10 +46,33 @@ jobs:
           # goreleaser reads the tags for the version and the changelog.
           fetch-depth: 0
           persist-credentials: false
+      # Publish only a commit CI passed on main: refuse a tag whose commit isn't on main, or that has no CI OK check run
+      # from GitHub Actions or one that didn't succeed, before any tool install or registry login. A CI OK on a main commit
+      # comes from that commit's reviewed ci.yaml. It doesn't wait for a run in progress: re-run this workflow once CI
+      # OK is green, which is safe because nothing was published.
+      - name: Check the Commit Is on main and CI OK Passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(git rev-parse "${GITHUB_REF}^{commit}")"
+          if ! git merge-base --is-ancestor "${commit}" origin/main; then
+            echo "${GITHUB_REF_NAME} points at ${commit}, which is not on main" >&2
+            exit 1
+          fi
+          # The latest CI OK run of each check suite on the commit (a push, a PR or a merge group): every one must pass.
+          conclusions="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${commit}/check-runs?check_name=CI%20OK&filter=latest" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions") | .conclusion // "pending"]')"
+          if ! jq -e 'length > 0 and all(. == "success")' <<< "${conclusions}" > /dev/null; then
+            seen="$(jq -r 'if length == 0 then "none" else join(", ") end' <<< "${conclusions}")"
+            echo "CI OK on ${commit} isn't green (latest runs: ${seen}); re-run this once it is" >&2
+            exit 1
+          fi
       - name: Set Up Pinned Tools
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           install_args: go goreleaser cosign helm
+          # Nothing another run saved reaches a release: tools download fresh.
+          cache: false
       - name: Set Up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log In to GHCR

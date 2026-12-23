@@ -14,6 +14,8 @@ concurrency:
 
 env:
   GOTOOLCHAIN: local
+  # mise installs only what mise.lock records.
+  MISE_LOCKED: "1"
 
 jobs:
   scan:
@@ -33,3 +35,19 @@ jobs:
           install_args: go
       - name: Run govulncheck
         run: go tool govulncheck ./...
+      # mise.lock holds Go at its locked patch, so a stdlib fix reaches CI and releases only when the lockfile moves.
+      # Fail when a newer version of any tool's request is out, so a new Go patch surfaces within a week. After
+      # govulncheck, so a pending patch doesn't hide this week's advisories.
+      - name: Check for a Newer Go Patch
+        env:
+          MISE_LOCKED: "0"
+          # --bump resolves every tool through GitHub's API.
+          GITHUB_TOKEN: ${{ github.token }}
+        # jq -e fails on anything but an empty list, unreadable or missing output included.
+        run: |
+          changes="$(mise lock --bump --dry-run --json)"
+          if ! jq -e 'length == 0' <<< "${changes}" > /dev/null; then
+            jq -r '.[] | "\(.name) \(.old_versions | join(",")) -> \(.new_versions | join(","))"' <<< "${changes}" >&2
+            echo "mise.lock is behind; run mise lock --bump go and commit it" >&2
+            exit 1
+          fi

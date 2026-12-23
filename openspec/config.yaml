@@ -194,7 +194,7 @@ rules:
       Verification chain, per touched unit: make fix, make lint, make generate with no diff, make
       test (integration included), make test-short, make vulncheck, go mod tidy with no diff; helm
       lint and helm template when the chart changes; goreleaser check when the release changes;
-      actionlint and hadolint for touched workflows and Dockerfiles; openspec validate --strict.
+      actionlint, zizmor and hadolint for touched workflows and Dockerfiles; openspec validate --strict.
     - >-
       Include README/docs tasks for changed public surfaces, and version-bump tasks where units are
       versioned.

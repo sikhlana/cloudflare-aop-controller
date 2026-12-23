@@ -67,6 +67,10 @@ release:
   github:
     owner: sikhlana
     name: cloudflare-aop-controller
+  # Stop before building when a preflight check fails, such as a tag already published as an immutable release, so a
+  # re-run never rebuilds or re-pushes what a published version names.
+  preflight:
+    fail_on_error: true
 
 changelog:
   use: github
