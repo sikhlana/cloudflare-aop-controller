@@ -30,6 +30,11 @@ func Periodic(ctx context.Context) context.Context {
 	return context.WithValue(ctx, laneKey{}, periodicLane)
 }
 
+// IsPeriodic reports whether Periodic marked ctx, so the calls made with it wait behind change-driven ones.
+func IsPeriodic(ctx context.Context) bool {
+	return laneOf(ctx) == periodicLane
+}
+
 func laneOf(ctx context.Context) lane {
 	if l, ok := ctx.Value(laneKey{}).(lane); ok {
 		return l

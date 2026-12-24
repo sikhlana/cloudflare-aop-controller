@@ -8,6 +8,7 @@ import (
 	"go.saifmahmud.name/pkg/http/httphealth"
 	"go.saifmahmud.name/pkg/telemetry"
 
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/cleanup"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/discovery"
@@ -36,4 +37,5 @@ type Config struct {
 	Metrics        metrics.Config            `mapstructure:"metrics"`
 	Health         httphealth.Config         `mapstructure:"health"`
 	Telemetry      telemetry.Config          `mapstructure:"telemetry"`
+	Cleanup        cleanup.Config            `mapstructure:"cleanup"`
 }

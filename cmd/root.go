@@ -18,6 +18,7 @@ func Root() *cobra.Command {
 	root.AddCommand(
 		cli.NewVersionCommand(),
 		newRunCommand(k),
+		newCleanupCommand(k),
 	)
 
 	return root

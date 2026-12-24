@@ -1,0 +1,47 @@
+{{- if .Values.cleanup.onUninstall }}
+{{- $fullname := include "cloudflare-aop-controller.fullname" . }}
+# Runs before helm uninstall deletes anything: stops the controller, takes its lease, voids this cluster's links and
+# deletes its leaves. When it fails Helm deletes nothing and prints its logs; helm uninstall again resumes it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # The fullname is truncated first, so the name stays within 63 characters.
+  name: {{ printf "%s-cleanup" ($fullname | trunc 55 | trimSuffix "-") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cloudflare-aop-controller.cleanupLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "0"
+    # Kept after a failure for its logs until the next attempt, deleted once it succeeds.
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    # Helm 4, and Helm 3 from 3.18, print a failed Job's logs; older clients ignore it.
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  # Retries happen inside the command; a second pod would only repeat a stuck run behind Helm's timeout.
+  backoffLimit: 0
+  # A failed Job kept for its logs outlives an aborted uninstall by no more than a day.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "cloudflare-aop-controller.cleanupLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "cloudflare-aop-controller.podShared" . | nindent 6 }}
+      containers:
+        - name: cleanup
+          args:
+            - cleanup
+            - --config
+            - {{ include "cloudflare-aop-controller.configDir" . }}/config.yaml
+          env:
+            {{- include "cloudflare-aop-controller.namespaceEnv" . | nindent 12 }}
+            # The release's Deployment, scaled to 0 before the lease is taken.
+            - name: CLOUDFLARE_AOP_CONTROLLER_CLEANUP_DEPLOYMENT
+              value: {{ $fullname | quote }}
+            # With leader election off, how long the controller's pod may take to stop.
+            - name: CLOUDFLARE_AOP_CONTROLLER_CLEANUP_STOP_WAIT
+              value: {{ printf "%ds" (int .Values.terminationGracePeriodSeconds) | quote }}
+          {{- include "cloudflare-aop-controller.containerShared" . | nindent 10 }}
+{{- end }}

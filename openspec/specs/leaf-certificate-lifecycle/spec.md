@@ -25,7 +25,7 @@ A leaf's private key SHALL go only from the controller's memory to Cloudflare; n
 - **THEN** no Secret or ConfigMap in the cluster contains any leaf's private key
 
 ### Requirement: Minting needs a valid CA the bundle trusts
-The controller SHALL mint only with a CA Secret whose certificate and key match, whose certificate hasn't expired and whose certificate is in the trusted-siblings bundle. Otherwise it SHALL mint nothing, leave existing leaves and links as they are, and report the problem.
+The controller SHALL mint only with a CA Secret whose certificate and key match, whose certificate hasn't expired and whose certificate is in the trusted-siblings bundle. Otherwise it SHALL mint nothing, leave existing leaves and links in managed zones as they are, and report the problem. Clearing a zone needs no CA, since it mints nothing, and goes ahead without one.
 
 #### Scenario: CA Secret missing
 - **WHEN** the CA Secret doesn't exist or lacks `tls.crt` or `tls.key`
@@ -42,6 +42,10 @@ The controller SHALL mint only with a CA Secret whose certificate and key match,
 #### Scenario: Expired CA
 - **WHEN** the CA Secret's certificate has expired
 - **THEN** no leaf is minted and the problem is reported
+
+#### Scenario: CA Secret missing while clearing
+- **WHEN** the CA Secret doesn't exist and `example.org`, listed for clearing, holds own links and leaves
+- **THEN** the own links in `example.org` are voided and the own leaves there deleted
 
 ### Requirement: Without a readable bundle nothing is written
 When the trusted-siblings bundle is missing, unreadable or holds no certificate, the controller SHALL make no Cloudflare writes (uploads, deletes or link writes), SHALL report it once until it changes, and SHALL keep its metrics at their last known values.

@@ -20,6 +20,9 @@ data:
       {{- with .Values.cloudflare.zones }}
       zones: {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.cloudflare.clearZones }}
+      clear_zones: {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.cloudflare.requestsPerSecond }}
       requests_per_second: {{ . }}
       {{- end }}

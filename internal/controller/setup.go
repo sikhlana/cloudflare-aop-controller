@@ -29,8 +29,9 @@ const controllerName = "zones"
 
 // SetupWithManager registers the zone controller and the zone-list runnable with the manager. Its workqueue keys are
 // zones, fed by the zone list's channel and by every watched object: any change to a Gateway, GatewayClass, route,
-// Namespace, the CA Secret or the bundle ConfigMap enqueues every managed zone, and the key standing for no zone. Like
-// the manager's every controller, it warms up on standbys, so their caches sync before they lead.
+// Namespace, the CA Secret or the bundle ConfigMap enqueues every managed zone, and the key standing for no zone. A zone
+// listed for clearing comes only from the zone list's channel, so a watched change never clears it again. Like the
+// manager's every controller, it warms up on standbys, so their caches sync before they lead.
 func (r *Reconciler) SetupWithManager(mgr manager.Manager, z *zones.Zones) error {
 	known := &zoneSet{zones: map[string]cloudflare.Zone{}}
 
@@ -39,7 +40,7 @@ func (r *Reconciler) SetupWithManager(mgr manager.Manager, z *zones.Zones) error
 			GenericFunc: func(_ context.Context, e event.TypedGenericEvent[cloudflare.Zone],
 				q workqueue.TypedRateLimitingInterface[cloudflare.Zone],
 			) {
-				if e.Object != noZone {
+				if e.Object != noZone && !z.Clearing(e.Object.Name) {
 					known.add(e.Object)
 				}
 

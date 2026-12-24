@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -43,12 +44,18 @@ type stub struct {
 	failures   []*stubFailure
 	keys       []string
 	calls      []stubCall
+
+	// onRequest, when set, runs before each request is answered, outside the stub's lock.
+	onRequest func(stubCall)
 }
 
 type stubCert struct {
 	id      string
 	pem     string
 	expires time.Time
+
+	// status, when set, is listed instead of active.
+	status cloudflare.Status
 }
 
 type stubLink struct {
@@ -138,6 +145,14 @@ func (s *stub) void(zoneID, hostname string) {
 	delete(s.linksOf(zoneID), hostname)
 }
 
+// setCertificateStatus makes a certificate listed with status from now on, as Cloudflare lists one it's deleting.
+func (s *stub) setCertificateStatus(zoneID, id string, status cloudflare.Status) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.cert(zoneID, id).status = status
+}
+
 // setStatus makes a hostname's link report status from now on.
 func (s *stub) setStatus(zoneID, hostname string, status cloudflare.Status) {
 	s.mu.Lock()
@@ -174,6 +189,14 @@ func (s *stub) rateLimit(method, path string, retryAfter, times int) {
 		retryAfter: strconv.Itoa(retryAfter),
 		times:      times,
 	})
+}
+
+// beforeEach runs hook before each request the stub answers from now on.
+func (s *stub) beforeEach(hook func(stubCall)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.onRequest = hook
 }
 
 // clearFailures stops every scripted failure.
@@ -296,6 +319,14 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		who:    strings.TrimSuffix(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "-token"),
 		method: r.Method,
 		path:   path,
+	}
+
+	s.mu.Lock()
+	hook := s.onRequest
+	s.mu.Unlock()
+
+	if hook != nil {
+		hook(call)
 	}
 
 	s.mu.Lock()
@@ -536,7 +567,7 @@ func (s *stub) certificateList(zoneID string) []any {
 	out := make([]any, 0, len(s.certs[zoneID]))
 
 	for _, c := range s.certs[zoneID] {
-		out = append(out, s.certificateJSON(c, cloudflare.StatusActive))
+		out = append(out, s.certificateJSON(c, cmp.Or(c.status, cloudflare.StatusActive)))
 	}
 
 	return out

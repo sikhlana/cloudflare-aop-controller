@@ -19,6 +19,7 @@ Startup validates every setting before it contacts Kubernetes or Cloudflare, and
 | cluster_name | CLOUDFLARE_AOP_CONTROLLER_CLUSTER_NAME | none: required | Lowercase letters, digits and hyphens. Unique among the clusters that share a zone, and unchanged across CA changes: every leaf names it, and changing it orphans the existing leaves. |
 | cloudflare.api_token | CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_API_TOKEN | none: required | The token itself, or a file: URI naming a file that holds it, re-read as the file changes (the example below shows one). Never logged. It needs, on every zone it manages, permission to read the zone and to edit SSL and certificates. |
 | cloudflare.zones | CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_ZONES | empty: every zone the token can list | The allowlist of zone names managed. A hostname whose owning zone isn't on it is skipped and reported, never assigned to a shorter zone. |
+| cloudflare.clear_zones | CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_CLEAR_ZONES | empty: no zone is cleared | Zones listed for clearing: the leader voids this cluster's links and deletes its leaves there, then leaves the zone alone. A listed zone isn't managed, even without an allowlist, and its hostnames are skipped and reported. A zone both here and in cloudflare.zones fails startup. docs/operations.md, Clearing a zone, has the steps. |
 | cloudflare.requests_per_second | CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_REQUESTS_PER_SECOND | 1 | Greater than 0. Cloudflare allows 1,200 requests per 5 minutes per user, shared by every sibling whose token belongs to that user, so their rates must add up to under 4. |
 | gateways.gateway_classes | CLOUDFLARE_AOP_CONTROLLER_GATEWAYS_GATEWAY_CLASSES | empty: every GatewayClass | Narrows the Gateways annotated cloudflare-aop.saifmahmud.name/enabled: "true" to those of these classes. |
 | ca_secret.namespace | CLOUDFLARE_AOP_CONTROLLER_CA_SECRET_NAMESPACE | the controller's namespace | The namespace of the kubernetes.io/tls Secret holding the cluster's CA certificate and key. |
@@ -49,6 +50,8 @@ Startup validates every setting before it contacts Kubernetes or Cloudflare, and
 | telemetry.endpoint | CLOUDFLARE_AOP_CONTROLLER_TELEMETRY_ENDPOINT | empty: nothing exported | An http or https URL of an OTLP collector for traces; OTEL_EXPORTER_OTLP_ENDPOINT works too. |
 | telemetry.headers | CLOUDFLARE_AOP_CONTROLLER_TELEMETRY_HEADERS_* | none | Headers sent with every export; entries come from the config file. See go.saifmahmud.name/pkg/telemetry. |
 | telemetry.tls | CLOUDFLARE_AOP_CONTROLLER_TELEMETRY_TLS_* | off | How an https endpoint is verified; see go.saifmahmud.name/pkg/tls/tlsconfig for its keys. |
+| cleanup.deployment | CLOUDFLARE_AOP_CONTROLLER_CLEANUP_DEPLOYMENT | empty: stops nothing | Read only by the cleanup command. The controller's Deployment, in its namespace, scaled to 0 before the command takes the lease. The chart sets it to the release's Deployment on the uninstall hook Job, never in the config file. |
+| cleanup.stop_wait | CLOUDFLARE_AOP_CONTROLLER_CLEANUP_STOP_WAIT | 0 | Read only by the cleanup command, when leader election is off: how long it waits after stopping the Deployment before it takes the lease. The chart sets it to the pod's termination grace period on the uninstall hook Job. |
 
 ## Example
 

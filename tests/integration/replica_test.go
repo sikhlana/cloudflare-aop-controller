@@ -54,6 +54,7 @@ type replica struct {
 	metrics *httpserver.Server
 	release func()
 	cancel  context.CancelFunc
+	logs    *testLog
 
 	// finished closes once the run has returned, with err holding what it returned.
 	finished chan struct{}
@@ -84,8 +85,15 @@ type controllerConfig struct {
 	namespace      string
 	gatewayClasses []string
 	zones          []string
+	clearZones     []string
 	resync         time.Duration
 	recheck        time.Duration
+
+	// rate is the Cloudflare calls per second; zero means 200.
+	rate float64
+
+	// electionOff turns leader election off.
+	electionOff bool
 
 	// tokenName, when set, names the token in place of the cluster, so two replicas' calls can be told apart.
 	tokenName string
@@ -112,8 +120,9 @@ func writeConfig(t *testing.T, c controllerConfig) string {
 	config := fmt.Sprintf(`cluster_name: %s
 cloudflare:
   api_token: %s
-  requests_per_second: 200
+  requests_per_second: %g
   zones: [%s]
+  clear_zones: [%s]
 gateways:
   gateway_classes: [%s]
 ca_secret:
@@ -122,6 +131,8 @@ trust_bundle:
   name: %s
 kubernetes:
   namespace: %s
+leader_election:
+  enabled: %t
 timing:
   resync_interval: %s
   adopted_recheck_interval: %s
@@ -131,7 +142,8 @@ metrics:
 health:
   host: 127.0.0.1
   port: 0
-`, c.cluster, c.token(), strings.Join(c.zones, ", "), strings.Join(c.gatewayClasses, ", "), caSecretName, bundleName, c.namespace,
+`, c.cluster, c.token(), cmp.Or(c.rate, 200), strings.Join(c.zones, ", "), strings.Join(c.clearZones, ", "),
+		strings.Join(c.gatewayClasses, ", "), caSecretName, bundleName, c.namespace, !c.electionOff,
 		c.resyncOrDefault(), c.recheckOrDefault())
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -186,13 +198,14 @@ func startReplica(t *testing.T, file string, opts ...replicaOption) *replica {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	released := make(chan struct{})
+	logs := &testLog{}
 	r := &replica{
 		release:  sync.OnceFunc(func() { close(released) }),
 		cancel:   cancel,
+		logs:     logs,
 		finished: make(chan struct{}),
 	}
 	built := make(chan struct{})
-	logs := &testLog{}
 
 	graph := []fx.Option{
 		fx.Supply(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),

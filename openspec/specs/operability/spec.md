@@ -44,11 +44,15 @@ The API token SHALL be accepted inline or as a `file:` URI; a file-backed token 
 - **THEN** no output contains the token
 
 ### Requirement: Commands
-The binary SHALL offer `run`, which runs the controller, the metrics server and the health probes until stopped, and `version`, which prints the build's version.
+The binary SHALL offer `run`, which runs the controller, the metrics server and the health probes until stopped; `cleanup`, which clears this cluster's links and leaves from every zone it may have touched and then exits, zero only when nothing is left; and `version`, which prints the build's version.
 
 #### Scenario: Version
 - **WHEN** an operator runs `cloudflare-aop-controller version`
 - **THEN** it prints the version and exits zero without reading config or contacting any API
+
+#### Scenario: Cleanup
+- **WHEN** an operator runs `cloudflare-aop-controller cleanup` with the controller's config and nothing of this cluster's is left in Cloudflare
+- **THEN** it exits zero without starting the metrics server or the health probes
 
 ### Requirement: Only the leader writes
 With several replicas, exactly one SHALL hold the leader lease and be the only one to write to Cloudflare and to the record. Every replica SHALL sync its caches and answer probes.
@@ -99,7 +103,7 @@ The controller's own metrics SHALL carry only the zone, the operation and the ou
 - **THEN** no metric series is labelled with any of them
 
 ### Requirement: Events report what an operator must act on
-The controller SHALL record Events on the route for hostnames it can't link (wildcard, no zone, owning zone not allowed) and on each opted-in Gateway for CA or bundle problems, Cloudflare errors, a full zone and expired sibling certificates.
+The controller SHALL record Events on the route for hostnames it can't link (wildcard, no zone, owning zone not allowed or listed for clearing) and on each opted-in Gateway for CA or bundle problems, Cloudflare errors, a full zone and expired sibling certificates.
 
 #### Scenario: Full zone
 - **WHEN** a new leaf is needed in a zone that holds 10 hostname certificates
@@ -108,6 +112,10 @@ The controller SHALL record Events on the route for hostnames it can't link (wil
 #### Scenario: Expired sibling certificate
 - **WHEN** a zone holds a certificate that verifies against the bundle, isn't owned and has expired
 - **THEN** the opted-in Gateways serving that zone get an Event naming the zone and the certificate's expiry, and it is never deleted
+
+#### Scenario: Zone listed for clearing
+- **WHEN** an opted-in route serves `api.example.org` and `example.org` is listed for clearing
+- **THEN** the route gets an Event saying `api.example.org` can't be linked because its zone is listed for clearing
 
 ### Requirement: Logs record decisions only
 The controller SHALL log, as JSON with snake_case keys, each decision someone would act on (a claim, a void, a rotation, a refused write, a failed call after retries) and SHALL NOT log each reconcile at Info level or above.

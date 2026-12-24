@@ -27,10 +27,10 @@ context: |
     - Tools run on the host, pinned by mise (.go-version, mise.toml) and driven by make.
     - Release: goreleaser builds a signed multi-arch image for GHCR and publishes the Helm chart to
       GHCR as an OCI artifact.
-    - main.go and cmd/: command wiring only; run and version.
+    - main.go and cmd/: command wiring only; run, cleanup and version.
     - internal/app: the fx graph, in infrastructure, domain and service tiers.
-    - internal/<module>: one concern each (discovery, zones, leaves, links, cloudflare, kube,
-      metrics), owning its Config.
+    - internal/<module>: one concern each (discovery, zones, leaves, links, cleanup, cloudflare,
+      kube, metrics), owning its Config.
     - charts/cloudflare-aop-controller: the Helm chart; every operator setting is a value.
     - tests/integration: envtest and the Cloudflare API stub.
     - docs/: one topic per file, linked from README.md.
@@ -70,6 +70,8 @@ context: |
       point left.
     - Void: remove an owned link by setting enabled to null, never false (false also blocks
       zone-level AOP for the hostname).
+    - Clear: void every link to an own leaf and delete every own leaf in a zone, forgetting its
+      hostnames in the record.
     - Resync: the periodic re-read that catches changes made outside the cluster.
     - CA rotation stages: trusted (the new CA joins every bundle), active (the CA Secret switches to
       it), retired (the old CA leaves the bundles).
@@ -136,8 +138,9 @@ context: |
       voided.
     - A CA change replaces every owned leaf the new CA didn't sign. Changing the cluster name orphans
       the existing leaves.
-    - Uninstalling leaves the controller's links and leaves in Cloudflare; they stop admitting
-      traffic once the leaves expire.
+    - Uninstalling the chart clears this cluster's links and leaves first, through the cleanup
+      command's pre-delete hook, unless the hook is skipped; skipped, they stay in Cloudflare and
+      stop admitting traffic once the leaves expire.
     - Shared across siblings: the zones, their certificate quota and the API rate limit.
 
 rules:

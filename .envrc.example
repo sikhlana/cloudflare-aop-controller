@@ -18,6 +18,7 @@ export CLOUDFLARE_AOP_CONTROLLER_TRUST_BUNDLE_NAME=""
 # Optional: empty keeps the default.
 export CLOUDFLARE_AOP_CONTROLLER_TRUST_BUNDLE_KEY=""
 export CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_ZONES=""
+export CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_CLEAR_ZONES=""
 export CLOUDFLARE_AOP_CONTROLLER_CLOUDFLARE_REQUESTS_PER_SECOND=""
 export CLOUDFLARE_AOP_CONTROLLER_GATEWAYS_GATEWAY_CLASSES=""
 export CLOUDFLARE_AOP_CONTROLLER_RECORD_NAME=""
@@ -35,6 +36,9 @@ export CLOUDFLARE_AOP_CONTROLLER_HEALTH_HOST=""
 export CLOUDFLARE_AOP_CONTROLLER_HEALTH_PORT="9090"
 # Traces export only once an endpoint is set (here or through OTEL_EXPORTER_OTLP_ENDPOINT).
 export CLOUDFLARE_AOP_CONTROLLER_TELEMETRY_ENDPOINT=""
+# Read only by the cleanup command; the chart sets both on its uninstall hook Job.
+export CLOUDFLARE_AOP_CONTROLLER_CLEANUP_DEPLOYMENT=""
+export CLOUDFLARE_AOP_CONTROLLER_CLEANUP_STOP_WAIT=""
 
 # The Kubernetes client reads the cluster from KUBECONFIG (default ~/.kube/config) when run outside a cluster.
 # export KUBECONFIG="${HOME}/.kube/config"

@@ -19,6 +19,7 @@ import (
 	"go.saifmahmud.name/pkg/telemetry/metric"
 	"go.saifmahmud.name/pkg/telemetry/trace"
 
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/cleanup"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
@@ -106,12 +107,21 @@ func DomainModules() fx.Option {
 	)
 }
 
-// ServiceModules returns the service tier: the controller and the servers a command runs.
+// ServiceModules returns the service tier: the controller, the cleanup command's clearing, and the servers a command
+// runs.
 func ServiceModules() fx.Option {
 	return fx.Options(
 		controller.Module,
+		cleanup.Module,
+		fx.Provide(newCleanupState),
 		metrics.Module,
 	)
+}
+
+// newCleanupState is the cleanup command's ClusterState: the controller's, read through the manager's API reader, since
+// the command starts no cache.
+func newCleanupState(p controller.ClusterStateParams) cleanup.ClusterState {
+	return controller.NewClusterStateOn(p.Manager.GetAPIReader(), p)
 }
 
 // installLoggers makes logger controller-runtime's and klog's. Without it controller-runtime drops its own records and

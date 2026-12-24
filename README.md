@@ -48,5 +48,8 @@ gateways:
 
 The token is read from the Secret as a file and re-read when you update the Secret, with no restart. The chart also sets the replicas (two by default: one leads, one stands by), the image, resources and scheduling.
 
+## Uninstall
+`helm uninstall` first runs a hook that stops the controller, voids this cluster's links and deletes its leaves in Cloudflare; turn off client-certificate verification on the origins before it, and pass `--no-hooks` to move or rename a release. [docs/operations.md](docs/operations.md) has the procedure and what to do if it fails.
+
 ## Develop
 See [docs/development.md](docs/development.md) to build and test it, and [docs/releasing.md](docs/releasing.md) to cut a release and verify what it publishes.

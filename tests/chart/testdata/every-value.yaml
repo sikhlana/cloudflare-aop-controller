@@ -6,6 +6,7 @@ cloudflare:
     name: cloudflare-token
     key: api-token
   zones: [example.com, example.org]
+  clearZones: [example.net]
   requestsPerSecond: 2
 gateways:
   gatewayClasses: [public]

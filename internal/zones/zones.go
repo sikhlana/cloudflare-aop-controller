@@ -41,10 +41,14 @@ const (
 	// NotAllowed is a hostname whose owning zone is outside the allowlist: skipped and reported, never assigned to a
 	// shorter zone the allowlist holds.
 	NotAllowed
+
+	// Clearing is a hostname whose owning zone is listed for clearing: skipped and reported, never assigned to a
+	// shorter zone, with or without an allowlist.
+	Clearing
 )
 
-// Resolution is a hostname's owning zone and what resolving it found. Zone is set when Outcome is Resolved or
-// NotAllowed.
+// Resolution is a hostname's owning zone and what resolving it found. Zone is set when Outcome is Resolved,
+// NotAllowed or Clearing.
 type Resolution struct {
 	Zone    cloudflare.Zone
 	Outcome Outcome
@@ -60,21 +64,22 @@ type Params struct {
 }
 
 // Zones holds the last complete listing of the token's zones and resolves hostnames against it. Its runnable keeps
-// the listing current; every other method is safe to call from any goroutine.
+// the listing current, or List lists once; every other method is safe to call from any goroutine.
 type Zones struct {
 	lister    Lister
 	allowlist []string
+	clear     []string
 	logger    *slog.Logger
 	listing   atomic.Pointer[map[string]cloudflare.Zone]
 	events    chan event.TypedGenericEvent[cloudflare.Zone]
 }
 
-// New returns Zones with nothing listed yet: every hostname resolves as NotListed until the runnable's first complete
-// listing.
+// New returns Zones with nothing listed yet: every hostname resolves as NotListed until the first complete listing.
 func New(p Params) *Zones {
 	return &Zones{
 		lister:    p.Lister,
 		allowlist: p.Config.Zones,
+		clear:     p.Config.ClearZones,
 		logger:    p.Logger,
 		events:    make(chan event.TypedGenericEvent[cloudflare.Zone]),
 	}
@@ -90,11 +95,14 @@ func (z *Zones) Resolve(hostname string) Resolution {
 
 	for name := hostname; ; {
 		if zone, ok := (*listing)[name]; ok {
-			if !z.allowed(zone.Name) {
+			switch {
+			case z.Clearing(zone.Name):
+				return Resolution{Zone: zone, Outcome: Clearing}
+			case !z.Managed(zone.Name):
 				return Resolution{Zone: zone, Outcome: NotAllowed}
+			default:
+				return Resolution{Zone: zone, Outcome: Resolved}
 			}
-
-			return Resolution{Zone: zone, Outcome: Resolved}
 		}
 
 		var found bool
@@ -119,13 +127,14 @@ func (z *Zones) Stale(zone cloudflare.Zone) bool {
 	return !ok || listed.ID != zone.ID
 }
 
-// Unmanaged returns the recorded zones outside the allowlist: the controller leaves their links and leaves as they
-// are, makes no call there, and reports each once. Without an allowlist every zone is managed.
+// Unmanaged returns the recorded zones outside the allowlist and not listed for clearing: the controller leaves their
+// links and leaves as they are, makes no call there, and reports each once. Without an allowlist every zone not listed
+// for clearing is managed.
 func (z *Zones) Unmanaged(recorded []string) []string {
 	var out []string
 
 	for _, name := range recorded {
-		if !z.allowed(name) {
+		if !z.Managed(name) && !z.Clearing(name) {
 			out = append(out, name)
 		}
 	}
@@ -133,21 +142,66 @@ func (z *Zones) Unmanaged(recorded []string) []string {
 	return out
 }
 
-// Events carries, for the controller's channel source, each allowed zone a complete listing holds that the complete
-// listing before it didn't hold with that ID, then the zero Zone, marking the listing complete.
+// Managed reports whether the zone of that name is managed: not listed for clearing, and on the allowlist when there
+// is one.
+func (z *Zones) Managed(name string) bool {
+	return !z.Clearing(name) && (len(z.allowlist) == 0 || slices.Contains(z.allowlist, name))
+}
+
+// Clearing reports whether the zone of that name is listed for clearing.
+func (z *Zones) Clearing(name string) bool {
+	return slices.Contains(z.clear, name)
+}
+
+// List lists the zones once, for a command that runs no runnable: a complete listing replaces the last, so hostnames
+// resolve against it, and is returned with one zone per name, sorted by name. A failed one keeps the last and returns
+// the error. It sends nothing on the events.
+func (z *Zones) List(ctx context.Context) ([]cloudflare.Zone, error) {
+	listing, _, err := z.refresh(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.SortedFunc(maps.Values(listing), func(a, b cloudflare.Zone) int {
+		return strings.Compare(a.Name, b.Name)
+	}), nil
+}
+
+// Events carries, for the controller's channel source, each managed zone and each zone listed for clearing that a
+// complete listing holds and the complete listing before it didn't hold with that ID, then the zero Zone, marking the
+// listing complete.
 func (z *Zones) Events() <-chan event.TypedGenericEvent[cloudflare.Zone] {
 	return z.events
 }
 
 // Runnable returns the leader-only runnable that lists the zones at once and then every interval. A complete listing
-// replaces the last and sends each allowed zone the last didn't hold with its ID, then the zero Zone; a failed one keeps
-// the last, sends nothing and is logged.
+// replaces the last and sends each managed or clear-listed zone the last didn't hold with its ID, then the zero Zone;
+// a failed one keeps the last, sends nothing and is logged. A zone listed for clearing that the token doesn't list is
+// logged once.
 func (z *Zones) Runnable(interval time.Duration) manager.Runnable {
 	return &lister{zones: z, interval: interval}
 }
 
-func (z *Zones) allowed(name string) bool {
-	return len(z.allowlist) == 0 || slices.Contains(z.allowlist, name)
+// refresh lists the zones and, when every page came back, stores the listing and returns it with the zones in the order
+// they came.
+func (z *Zones) refresh(ctx context.Context) (map[string]cloudflare.Zone, []cloudflare.Zone, error) {
+	listed, err := z.lister.ListZones(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	listing := make(map[string]cloudflare.Zone, len(listed))
+
+	// A name listed twice keeps its lowest ID, so the listing doesn't follow the order zones come in.
+	for _, zone := range listed {
+		if kept, ok := listing[zone.Name]; !ok || zone.ID < kept.ID {
+			listing[zone.Name] = zone
+		}
+	}
+
+	z.listing.Store(&listing)
+
+	return listing, listed, nil
 }
 
 type lister struct {
@@ -164,8 +218,11 @@ func (l *lister) Start(ctx context.Context) error {
 	// after a listing without it, or the ID kept for it changes.
 	sent := map[string]cloudflare.Zone{}
 
+	// The zones listed for clearing already logged as not listed by the token, once per leadership.
+	unlisted := map[string]bool{}
+
 	for {
-		l.list(ctx, sent)
+		l.list(ctx, sent, unlisted)
 
 		select {
 		case <-ctx.Done():
@@ -180,8 +237,8 @@ func (*lister) NeedLeaderElection() bool {
 	return true
 }
 
-func (l *lister) list(ctx context.Context, sent map[string]cloudflare.Zone) {
-	listed, err := l.zones.lister.ListZones(cloudflare.Periodic(ctx))
+func (l *lister) list(ctx context.Context, sent map[string]cloudflare.Zone, unlisted map[string]bool) {
+	listing, listed, err := l.zones.refresh(cloudflare.Periodic(ctx))
 	if err != nil {
 		if ctx.Err() == nil {
 			l.zones.logger.WarnContext(ctx, "listing zones failed; keeping the last complete list",
@@ -191,17 +248,6 @@ func (l *lister) list(ctx context.Context, sent map[string]cloudflare.Zone) {
 		return
 	}
 
-	listing := make(map[string]cloudflare.Zone, len(listed))
-
-	// A name listed twice keeps its lowest ID, so the listing doesn't follow the order zones come in.
-	for _, zone := range listed {
-		if kept, ok := listing[zone.Name]; !ok || zone.ID < kept.ID {
-			listing[zone.Name] = zone
-		}
-	}
-
-	l.zones.listing.Store(&listing)
-
 	// A name the listing doesn't hold is forgotten, so its zone is sent again when a later listing holds it: a reconcile
 	// in between found it stale and ended its requeues.
 	maps.DeleteFunc(sent, func(name string, _ cloudflare.Zone) bool {
@@ -210,8 +256,21 @@ func (l *lister) list(ctx context.Context, sent map[string]cloudflare.Zone) {
 		return !ok
 	})
 
+	for _, name := range l.zones.clear {
+		if _, ok := listing[name]; !ok && !unlisted[name] {
+			unlisted[name] = true
+
+			l.zones.logger.WarnContext(
+				ctx,
+				"a zone listed for clearing isn't one the token lists; nothing is cleared there",
+				slog.String("zone", name),
+			)
+		}
+	}
+
 	for _, zone := range listed {
-		if listing[zone.Name] != zone || sent[zone.Name] == zone || !l.zones.allowed(zone.Name) {
+		if listing[zone.Name] != zone || sent[zone.Name] == zone ||
+			(!l.zones.Managed(zone.Name) && !l.zones.Clearing(zone.Name)) {
 			continue
 		}
 
