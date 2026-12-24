@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -113,6 +114,61 @@ func TestRecordLoadsAfterARestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]string{"example.com": {"api.example.com", "www.example.com"}}, loaded)
 	assert.Equal(t, []string{"api.example.com", "www.example.com"}, restarted.Hostnames("example.com"))
+}
+
+// recordExists reports whether the record ConfigMap exists.
+func recordExists(t *testing.T, c cluster) bool {
+	t.Helper()
+
+	err := c.client.Get(t.Context(), client.ObjectKey{Namespace: c.namespace, Name: recordName}, &corev1.ConfigMap{})
+	require.NoError(t, client.IgnoreNotFound(err))
+
+	return err == nil
+}
+
+// TestRecordDeletedOnceEmpty deletes the record once it names no hostname, and counts a record that's already gone,
+// or was never created, as deleted.
+func TestRecordDeletedOnceEmpty(t *testing.T) {
+	c := startCluster(t)
+	r := newRecord(t, c)
+
+	require.NoError(t, r.Delete(t.Context()), "a record never created counts as deleted")
+
+	require.NoError(t, r.Add(t.Context(), "example.com", "api.example.com"))
+	require.NoError(t, r.Remove(t.Context(), "example.com", "api.example.com"))
+	require.True(t, recordExists(t, c), "an emptied record stays until it's deleted")
+
+	require.NoError(t, r.Delete(t.Context()))
+	assert.False(t, recordExists(t, c))
+	require.NoError(t, r.Delete(t.Context()), "deleting it again is done already")
+}
+
+func TestRecordNamingAHostnameIsKept(t *testing.T) {
+	c := startCluster(t)
+	r := newRecord(t, c)
+
+	require.NoError(t, r.Add(t.Context(), "example.com", "old.example.com"))
+	require.NoError(t, r.Delete(t.Context()))
+
+	assert.Equal(t, map[string]string{"example.com": "old.example.com\n"}, recorded(t, c))
+}
+
+// TestRecordDeleteLosesNoConcurrentWrite has another writer record a hostname after the record was emptied: the delete
+// fails with a conflict and the hostname stays recorded.
+func TestRecordDeleteLosesNoConcurrentWrite(t *testing.T) {
+	c := startCluster(t)
+	r := newRecord(t, c)
+
+	require.NoError(t, r.Add(t.Context(), "example.com", "api.example.com"))
+	require.NoError(t, r.Remove(t.Context(), "example.com", "api.example.com"))
+
+	update(t, c, types.NamespacedName{Namespace: c.namespace, Name: recordName}, &corev1.ConfigMap{},
+		func(cm *corev1.ConfigMap) { cm.Data = map[string]string{"example.org": "shop.example.org\n"} })
+
+	err := r.Delete(t.Context())
+	require.Error(t, err)
+	assert.True(t, apierrors.IsConflict(err), "%v", err)
+	assert.Equal(t, map[string]string{"example.org": "shop.example.org\n"}, recorded(t, c))
 }
 
 // TestRecordAppliesConcurrentZoneChanges records from many zone workers at once and checks every change lands, written

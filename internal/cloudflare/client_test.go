@@ -493,6 +493,11 @@ func TestRateHoldsWithABurstOfOne(t *testing.T) {
 	}
 }
 
+func TestIsPeriodic(t *testing.T) {
+	assert.False(t, cloudflare.IsPeriodic(t.Context()), "calls are change-driven unless marked")
+	assert.True(t, cloudflare.IsPeriodic(cloudflare.Periodic(t.Context())))
+}
+
 func TestChangeDrivenCallsOvertakePeriodicReads(t *testing.T) {
 	c, a := serve(t, nil, withRate(5))
 

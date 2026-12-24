@@ -41,14 +41,20 @@ While the trust bundle is missing or unreadable, the controller writes nothing t
 
 The controller records core Kubernetes Events, which the API server keeps for about an hour. Each distinct message is its own Event; similar Events on one object are combined after 10 in 10 minutes, and each reason and message is rate-limited on its own, so a burst of one failure's Events never crowds out a later report. A Cloudflare failure is reported once, not on every retry, and again once it changes or the zone has reconciled cleanly:
 
-- On a route: a hostname it can't link (a wildcard, no zone found, or an owning zone outside the allowlist), recorded whenever the controller computes the desired hostnames, even with no zone managed or the trust bundle unreadable; and, once each time it becomes true, that every desired hostname of the route is linked and active.
+- On a route: a hostname it can't link (a wildcard, no zone found, or an owning zone outside the allowlist or listed for clearing), recorded whenever the controller computes the desired hostnames, even with no zone managed or the trust bundle unreadable; and, once each time it becomes true, that every desired hostname of the route is linked and active.
 - On each opted-in Gateway: a CA problem (the CA Secret missing, its key not matching its certificate, a certificate that isn't a CA, an expired CA, or a CA the bundle doesn't hold), a missing or unreadable trust bundle, a Cloudflare error, a full zone (naming it) and an expired sibling certificate (naming the zone and its expiry).
 
 ## Logs
 
 The controller logs JSON, one object per line with snake_case keys, to standard error; `--format text` reads better in a terminal. At Info and above it logs only what someone would act on: a claim, a void, a rotation, a refused write and a call that still failed after its retries, each with its zone and, where there is one, its hostname. A reconcile that changes nothing logs nothing at Info. A failed reconcile logs one Warn line, and its retries under backoff one each; controller-runtime's own `Reconciler error` record for it is lowered to Debug. Alert on `cloudflare_aop_api_calls_total{outcome="error"}`, not on ERROR lines. `--debug` logs from Debug up, and `--quiet` from Warn.
 
+A zone listed for clearing (`cloudflare.clear_zones`) logs each void and each leaf deleted at Info, `cleared zone` once nothing of this cluster's is left there, and a Warn line for each clearing in which a call failed: retried under backoff while something is left, or logged beside `cleared zone` when nothing is. Each thing left there is logged at Warn once per leadership, `left in a zone listed for clearing`, with its `zone`, its `hostname` or `certificate_id`, its `reason` (the cleanup command's reasons, below) and the `error` behind it. A listed zone the token doesn't list is logged once per leadership at Warn.
+
 Records written inside a traced operation carry its trace_id and span_id when tracing exports (`telemetry.endpoint`). On every clean stop the leader releases its lease and controller-runtime reports the release as a lost lease; that one record is logged at Debug. A lease lost while running ends the process, logged at Error.
+
+### The cleanup command
+
+The `cleanup` command logs the same JSON lines, and no metrics or Events: Helm prints the hook Job's logs when it fails. At Info it logs stopping the controller's Deployment, waiting for the controller's lease (once), holding it, each void, each leaf deleted, each zone cleared, a zone listed for clearing that the token doesn't list (skipped), and `cleared every zone this cluster may have touched` at the end. When it gives up, it logs one Warn line, `giving up on something left`, per zone, hostname or leaf left, with its `zone`, its `hostname` or `certificate_id`, the `error` behind it, and its `reason`: `zone listing failed`, `reading the cluster failed` (the bundle, the record or the routes), `zone not listed by the token`, `certificate list failed`, `read failed`, `void failed`, `forget failed`, or `leaf still linked, or its delete failed`. It then exits non-zero, its error naming the first things left. Reads, forgets and each pass that leaves something log at Debug. A signal ends it non-zero with 128 plus the signal's number, 143 for SIGTERM.
 
 ## Probes
 

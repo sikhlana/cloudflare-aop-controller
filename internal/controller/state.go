@@ -47,6 +47,9 @@ type ClusterState interface {
 	// PKI reads the CA Secret and the trust bundle.
 	PKI(ctx context.Context) PKI
 
+	// Bundle reads the trust bundle alone, failing when it's missing, unreadable or holds no certificate.
+	Bundle(ctx context.Context) (leaves.Bundle, error)
+
 	// Reference refers to the Gateway or route of kind at key, as an Event's regarding object, with its UID and resource
 	// version from the cache when it's there, so kubectl describe finds the Event.
 	Reference(ctx context.Context, kind string, key types.NamespacedName) *corev1.ObjectReference
@@ -66,8 +69,14 @@ type ClusterStateParams struct {
 // NewClusterState returns the ClusterState read from the manager's cache, which holds the CA Secret and the bundle
 // ConfigMap by name only.
 func NewClusterState(p ClusterStateParams) ClusterState {
+	return NewClusterStateOn(p.Manager.GetClient(), p)
+}
+
+// NewClusterStateOn returns the ClusterState read through reader, such as the manager's API reader, which needs no
+// started cache, for a command that starts none. It takes everything but the manager from p.
+func NewClusterStateOn(reader client.Reader, p ClusterStateParams) ClusterState {
 	return &clusterState{
-		reader:    p.Manager.GetClient(),
+		reader:    reader,
 		discovery: p.Discovery,
 		caSecret:  p.CASecret.Key(p.Namespace),
 		bundle:    p.TrustBundle.ConfigMap(p.Namespace),
@@ -137,7 +146,7 @@ func (s *clusterState) PKI(ctx context.Context) PKI {
 	var p PKI
 
 	p.CA, p.CAErr = s.ca(ctx)
-	p.Bundle, p.BundleErr = s.trustBundle(ctx)
+	p.Bundle, p.BundleErr = s.Bundle(ctx)
 
 	return p
 }
@@ -164,7 +173,7 @@ func (s *clusterState) ca(ctx context.Context) (leaves.CA, error) {
 	return ca, nil
 }
 
-func (s *clusterState) trustBundle(ctx context.Context) (leaves.Bundle, error) {
+func (s *clusterState) Bundle(ctx context.Context) (leaves.Bundle, error) {
 	var cm corev1.ConfigMap
 
 	if err := s.reader.Get(ctx, s.bundle, &cm); err != nil {

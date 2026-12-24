@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/cleanup"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/discovery"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/leaves"
@@ -77,9 +78,14 @@ type Reconciler struct {
 	loadMu sync.Mutex
 	loaded bool
 
-	// mu guards everything below: the zones' views, and what was reported across zones.
+	// mu guards everything below: the zones' views; by ID, the zones listed for clearing that are cleared, each such
+	// zone's settled hostnames, held from its first clearing on, and what's left there that was logged; and what was
+	// reported across zones.
 	mu       sync.Mutex
 	views    map[string]*zoneView
+	cleared  map[string]bool
+	settled  map[string]map[string]bool
+	leftover map[string]map[leftKey]bool
 	reported map[string]string
 	skipped  map[discovery.Skipped]bool
 	active   map[string]bool
@@ -119,6 +125,9 @@ func New(p Params) (*Reconciler, error) {
 		logger:     p.Logger,
 		metrics:    m,
 		views:      map[string]*zoneView{},
+		cleared:    map[string]bool{},
+		settled:    map[string]map[string]bool{},
+		leftover:   map[string]map[leftKey]bool{},
 		reported:   map[string]string{},
 		skipped:    map[discovery.Skipped]bool{},
 		active:     map[string]bool{},
@@ -172,11 +181,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, zone cloudflare.Zone) (recon
 		r.reportOnce(ctx, problemBundle, pki.BundleErr.Error(), gateways, "TrustBundleUnreadable", "Link",
 			"the trust bundle can't be read, so nothing is written to Cloudflare until it can: %v", pki.BundleErr)
 
-		//nolint:nilerr // Reported, not retried: the bundle ConfigMap's watch starts work once it's readable.
+		// Reported, not retried: the bundle ConfigMap's watch starts work once it's readable. It doesn't enqueue a zone
+		// listed for clearing, which comes back at the resync instead.
+		if r.zones.Clearing(zone.Name) {
+			return reconcile.Result{RequeueAfter: r.timing.ResyncInterval}, nil
+		}
+
 		return reconcile.Result{}, nil
 	}
 
 	r.clearReport(problemBundle)
+
+	if r.zones.Clearing(zone.Name) {
+		if err = r.loadRecord(ctx); err != nil {
+			return reconcile.Result{}, err
+		}
+
+		return r.clearZone(ctx, zone, desired, pki.Bundle)
+	}
 
 	ca := r.usableCA(ctx, pki, now, gateways)
 
@@ -201,6 +223,120 @@ func (r *Reconciler) Reconcile(ctx context.Context, zone cloudflare.Zone) (recon
 	r.mu.Unlock()
 
 	return res, nil
+}
+
+// clearZone clears a zone listed for clearing of this cluster's links and leaves, voiding own links at once, with the
+// routine the cleanup command runs. While something is left, notCleared logs it and says when to come back. Once
+// nothing is, it logs the zone cleared and makes no further call there this leadership, logging at Warn any call that
+// failed meanwhile. A clearing its context cut short fails the reconcile and is never taken as cleared. The zone's
+// first clearing this leadership is change-driven; the later ones are periodic and don't read again the hostnames an
+// earlier one settled. Its calls are counted under the zone; the per-zone gauges aren't reported for it.
+func (r *Reconciler) clearZone(ctx context.Context, zone cloudflare.Zone, desired discovery.Result,
+	bundle leaves.Bundle,
+) (reconcile.Result, error) {
+	r.mu.Lock()
+	cleared := r.cleared[zone.ID]
+	settled, again := r.settled[zone.ID]
+	r.mu.Unlock()
+
+	if cleared {
+		return reconcile.Result{}, nil
+	}
+
+	clearCtx := ctx
+
+	if again {
+		clearCtx = cloudflare.Periodic(ctx)
+	}
+
+	out := cleanup.Clear(clearCtx, cleanup.Zone{
+		Zone:       zone,
+		Served:     cleanup.Served(desired, zone.Name),
+		Settled:    settled,
+		Policy:     leaves.Policy{Name: r.name, Bundle: bundle, RenewBefore: r.leaves.RenewBefore},
+		Cloudflare: &metered{next: r.cloudflare, calls: r.metrics.calls, zone: zone.Name},
+		Record:     r.record,
+		Logger:     r.logger,
+	})
+
+	r.mu.Lock()
+	r.settled[zone.ID] = out.Settled
+	r.mu.Unlock()
+
+	if ctx.Err() != nil {
+		return reconcile.Result{}, out.Err
+	}
+
+	if len(out.Left) > 0 {
+		return r.notCleared(ctx, zone, out)
+	}
+
+	if out.Err != nil {
+		r.logger.WarnContext(ctx, "a call failed while clearing the zone, but nothing of this cluster's is left there",
+			slog.String("zone", zone.Name), slog.String("error", out.Err.Error()))
+	}
+
+	r.mu.Lock()
+	r.cleared[zone.ID] = true
+	r.mu.Unlock()
+
+	r.logger.InfoContext(ctx, "cleared zone", slog.String("zone", zone.Name))
+
+	return reconcile.Result{}, nil
+}
+
+// leftKey names one thing left in a zone listed for clearing, whatever error each clearing that left it met.
+type leftKey struct {
+	hostname    string
+	certificate string
+	reason      cleanup.Reason
+}
+
+// notCleared handles a clearing of a listed zone that left something. It logs each thing left at Warn once per
+// leadership, so the operator sees why `cleared zone` doesn't come. A failed call fails the reconcile, for the
+// workqueue's backoff; a refused delete comes back after the activation poll when the clearing made progress, since
+// Cloudflare is then likely still settling its voids; anything else comes back at the resync.
+func (r *Reconciler) notCleared(ctx context.Context, zone cloudflare.Zone, out cleanup.Outcome) (reconcile.Result,
+	error,
+) {
+	r.mu.Lock()
+
+	logged := r.leftover[zone.ID]
+
+	if logged == nil {
+		logged = map[leftKey]bool{}
+		r.leftover[zone.ID] = logged
+	}
+
+	var fresh []cleanup.Left
+
+	for _, l := range out.Left {
+		key := leftKey{hostname: l.Hostname, certificate: l.Certificate, reason: l.Reason}
+
+		if !logged[key] {
+			logged[key] = true
+
+			fresh = append(fresh, l)
+		}
+	}
+
+	r.mu.Unlock()
+
+	for _, l := range fresh {
+		r.logger.LogAttrs(ctx, slog.LevelWarn, "left in a zone listed for clearing", l.Attrs()...)
+	}
+
+	switch {
+	case out.Err != nil:
+		r.logger.WarnContext(ctx, "clearing the zone failed; what failed stays as it is",
+			slog.String("zone", zone.Name), slog.String("error", out.Err.Error()))
+
+		return reconcile.Result{}, out.Err
+	case out.DeleteFailed && out.Progressed:
+		return reconcile.Result{RequeueAfter: r.poll}, nil
+	default:
+		return reconcile.Result{RequeueAfter: r.timing.ResyncInterval}, nil
+	}
 }
 
 // usableCA returns the CA when it may mint, or nil after reporting why not. A CA expiring within the renewal point
@@ -281,14 +417,17 @@ func (r *Reconciler) view(zone string) *zoneView {
 	return v
 }
 
-// dropZone forgets a stale zone's view and ongoing failure, so a zone listed again with the same ID starts afresh with
-// a full resync and reports a failure anew, and its series, unless a zone of the same name with another ID has taken
-// them over.
+// dropZone forgets a stale zone's view, ongoing failure and clearing, so a zone listed again with the same ID starts
+// afresh with a full resync, or a new clearing, and reports a failure anew, and its series, unless a zone of the same
+// name with another ID has taken them over.
 func (r *Reconciler) dropZone(zone cloudflare.Zone) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	delete(r.views, zone.ID)
+	delete(r.cleared, zone.ID)
+	delete(r.settled, zone.ID)
+	delete(r.leftover, zone.ID)
 	delete(r.failures, zone.ID)
 
 	if s := r.series[zone.Name]; s != nil && s.zoneID == zone.ID {
@@ -352,6 +491,8 @@ func (r *Reconciler) reportSkipped(ctx context.Context, skipped []discovery.Skip
 			why = "no Cloudflare zone the token lists owns it"
 		case discovery.ReasonZoneNotAllowed:
 			why = "its zone " + s.Zone + " isn't in the zone allowlist"
+		case discovery.ReasonZoneClearing:
+			why = "its zone " + s.Zone + " is listed for clearing"
 		}
 
 		r.logger.DebugContext(ctx, "skipping hostname", slog.String("hostname", s.Hostname), slog.String("reason", why))

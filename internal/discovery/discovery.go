@@ -79,10 +79,13 @@ const (
 
 	// ReasonZoneNotAllowed is a hostname whose owning zone is outside the allowlist.
 	ReasonZoneNotAllowed
+
+	// ReasonZoneClearing is a hostname whose owning zone is listed for clearing.
+	ReasonZoneClearing
 )
 
 // Skipped is a hostname a route serves that isn't desired, and why, for an Event on the route. Zone names the owning
-// zone for ReasonZoneNotAllowed.
+// zone for ReasonZoneNotAllowed and ReasonZoneClearing.
 type Skipped struct {
 	Hostname string
 	Reason   Reason
@@ -357,6 +360,10 @@ func (b *builder) add(hostname string, r RouteRef, gw types.NamespacedName) {
 		return
 	case zones.NotAllowed:
 		b.skipped[Skipped{Hostname: hostname, Reason: ReasonZoneNotAllowed, Zone: res.Zone.Name, Route: r}] = true
+
+		return
+	case zones.Clearing:
+		b.skipped[Skipped{Hostname: hostname, Reason: ReasonZoneClearing, Zone: res.Zone.Name, Route: r}] = true
 
 		return
 	case zones.NotListed:

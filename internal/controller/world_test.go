@@ -93,6 +93,7 @@ type world struct {
 	// slowDeletes keeps a deleted certificate listed as pending deletion, as Cloudflare does while it removes one.
 	slowDeletes bool
 	allowlist   []string
+	clearZones  []string
 
 	certs  []cloudflare.Certificate
 	links  map[string]cloudflare.Link
@@ -106,9 +107,12 @@ type world struct {
 	calls  []call
 	events []event
 	logs   bytes.Buffer
-	reader *sdkmetric.ManualReader
-	rec    *controller.Reconciler
-	zones  *zones.Zones
+
+	// periodic holds the Cloudflare calls made on the periodic lane, as cloudflare.Periodic marks them.
+	periodic []call
+	reader   *sdkmetric.ManualReader
+	rec      *controller.Reconciler
+	zones    *zones.Zones
 }
 
 // newWorld returns an empty zone for cluster eu-1, whose CA Secret holds CA "eu-1 b", with "eu-1 a" (its previous CA)
@@ -164,7 +168,11 @@ func (w *world) start() *world {
 		gomock.Any()).Do(w.event).AnyTimes()
 
 	logger := slog.New(slog.NewJSONHandler(&w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	z := zones.New(zones.Params{Lister: cf, Config: cloudflare.Config{Zones: w.allowlist}, Logger: logger})
+	z := zones.New(zones.Params{
+		Lister: cf,
+		Config: cloudflare.Config{Zones: w.allowlist, ClearZones: w.clearZones},
+		Logger: logger,
+	})
 
 	w.zones = z
 
@@ -380,7 +388,7 @@ func (w *world) changes() []call {
 
 // forget clears the calls and Events seen so far.
 func (w *world) forget() {
-	w.calls, w.events = nil, nil
+	w.calls, w.events, w.periodic = nil, nil, nil
 	w.logs.Reset()
 }
 
@@ -535,16 +543,26 @@ func (w *world) do(c call) error {
 	return nil
 }
 
-func (w *world) listCertificates(context.Context, string) ([]cloudflare.Certificate, error) {
-	if err := w.do(call{op: "list"}); err != nil {
+// doCloudflare records a Cloudflare call c made with ctx, and the lane it took, and returns the error the test scripted
+// for it.
+func (w *world) doCloudflare(ctx context.Context, c call) error {
+	if cloudflare.IsPeriodic(ctx) {
+		w.periodic = append(w.periodic, c)
+	}
+
+	return w.do(c)
+}
+
+func (w *world) listCertificates(ctx context.Context, _ string) ([]cloudflare.Certificate, error) {
+	if err := w.doCloudflare(ctx, call{op: "list"}); err != nil {
 		return nil, err
 	}
 
 	return slices.Clone(w.certs), nil
 }
 
-func (w *world) readHostname(_ context.Context, _, hostname string) (cloudflare.Link, error) {
-	if err := w.do(call{op: "read", hostname: hostname}); err != nil {
+func (w *world) readHostname(ctx context.Context, _, hostname string) (cloudflare.Link, error) {
+	if err := w.doCloudflare(ctx, call{op: "read", hostname: hostname}); err != nil {
 		return cloudflare.Link{}, err
 	}
 
@@ -555,14 +573,14 @@ func (w *world) readHostname(_ context.Context, _, hostname string) (cloudflare.
 	return cloudflare.Link{Hostname: hostname}, nil
 }
 
-func (w *world) writeHostname(_ context.Context, _ string, wr cloudflare.Write) error {
+func (w *world) writeHostname(ctx context.Context, _ string, wr cloudflare.Write) error {
 	op := "write"
 
 	if wr.Void {
 		op = "void"
 	}
 
-	if err := w.do(call{op: op, hostname: wr.Hostname, cert: wr.CertificateID}); err != nil {
+	if err := w.doCloudflare(ctx, call{op: op, hostname: wr.Hostname, cert: wr.CertificateID}); err != nil {
 		return err
 	}
 
@@ -577,10 +595,10 @@ func (w *world) writeHostname(_ context.Context, _ string, wr cloudflare.Write) 
 	return nil
 }
 
-func (w *world) upload(_ context.Context, _, certificatePEM, privateKeyPEM string) (cloudflare.Certificate, error) {
+func (w *world) upload(ctx context.Context, _, certificatePEM, privateKeyPEM string) (cloudflare.Certificate, error) {
 	id := w.newID()
 
-	if err := w.do(call{op: "upload", cert: id}); err != nil {
+	if err := w.doCloudflare(ctx, call{op: "upload", cert: id}); err != nil {
 		return cloudflare.Certificate{}, err
 	}
 
@@ -601,8 +619,8 @@ func (w *world) upload(_ context.Context, _, certificatePEM, privateKeyPEM strin
 	return c, nil
 }
 
-func (w *world) delete(_ context.Context, _, id string) error {
-	if err := w.do(call{op: "delete", cert: id}); err != nil {
+func (w *world) delete(ctx context.Context, _, id string) error {
+	if err := w.doCloudflare(ctx, call{op: "delete", cert: id}); err != nil {
 		return err
 	}
 

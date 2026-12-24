@@ -216,8 +216,8 @@ go.opentelemetry.io/otel/trace v1.48.0 h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRm
 go.opentelemetry.io/otel/trace v1.48.0/go.mod h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
 go.opentelemetry.io/proto/otlp v1.11.1 h1:SCrPqH9NE5CmBrOqpjNCiT0X5mGwMyGERXdogfR7Yjw=
 go.opentelemetry.io/proto/otlp v1.11.1/go.mod h1:wq8W4aSf6bOy8RZyESOeQFr9Pu7wydWX/TY4sgvrTPg=
-go.saifmahmud.name/pkg/cli v0.5.1 h1:sAvycMfNrYa/wpS9uSsBmJxqJmx9iIN1+4Y2WApEuJQ=
-go.saifmahmud.name/pkg/cli v0.5.1/go.mod h1:SWRixZ5gEH+woYzs6+Y6g44NmIeTO0Y/AY47n0KAt74=
+go.saifmahmud.name/pkg/cli v0.6.0 h1:hXHp3ITZcy5gTP6PgQzAyFyk/s/najikQuTFS5nsqy8=
+go.saifmahmud.name/pkg/cli v0.6.0/go.mod h1:SWRixZ5gEH+woYzs6+Y6g44NmIeTO0Y/AY47n0KAt74=
 go.saifmahmud.name/pkg/config/configloader v0.5.0 h1:Zt0lT3/uE+iz9LVVDuv7EZ2w1+QdAMfQ9qzI0IzZjRQ=
 go.saifmahmud.name/pkg/config/configloader v0.5.0/go.mod h1:33NkxmdnUGhaY7pg3DcEjduhJHfVMI2+ekuZRWDSMjk=
 go.saifmahmud.name/pkg/config/configvalidator v0.4.0 h1:yTo7dN+E7YD3HZBMUOYBfL7qY4z39lBEqSGHlxkRuaA=
@@ -230,10 +230,10 @@ go.saifmahmud.name/pkg/http/httphealth v0.4.0 h1:ySM2t09lQZB0lNhdl+aC1MWj4YTxN/y
 go.saifmahmud.name/pkg/http/httphealth v0.4.0/go.mod h1:Ewzag0Pg0fwl6Xql4DAbw4w7Vh5WGBJPRTVydOYYucY=
 go.saifmahmud.name/pkg/http/httpserver v0.11.0 h1:eSSqxtXdpHAHpsyX0xBgVEJzu/MLYuJqQnwr2LHtDjw=
 go.saifmahmud.name/pkg/http/httpserver v0.11.0/go.mod h1:VJNOPeb5iJHcec0/20QGhnp5RfuSaeGLDrxrPH2aikI=
-go.saifmahmud.name/pkg/kernel v0.6.0 h1:ZIrIFedkM8lJqNNdmY/eZAMcyRKL2kcxUNdCCZwQ3oY=
-go.saifmahmud.name/pkg/kernel v0.6.0/go.mod h1:6zp02hemSWJKwF3IywzN9zuOucAD3Kv90RG7khu7PWw=
-go.saifmahmud.name/pkg/kernelrun v0.6.0 h1:4eYZ3SpsO0cKze6BE1W5fF2J5As58Y1No9li3GWr+js=
-go.saifmahmud.name/pkg/kernelrun v0.6.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
+go.saifmahmud.name/pkg/kernel v0.6.1 h1:0Kp5kwjR47N84WgeHB0rq/3a2aL3rotzxcWXBd51czI=
+go.saifmahmud.name/pkg/kernel v0.6.1/go.mod h1:6zp02hemSWJKwF3IywzN9zuOucAD3Kv90RG7khu7PWw=
+go.saifmahmud.name/pkg/kernelrun v0.7.0 h1:mIErpFZnKb7h6WIKFKROHuehFbBCl674TIyFtJ/pqZA=
+go.saifmahmud.name/pkg/kernelrun v0.7.0/go.mod h1:hvQT1YxGcmn2Qsso2RITvKWk7DqXqyamOEvyrGpDepo=
 go.saifmahmud.name/pkg/log v0.4.0 h1:xd8190I9ekhC6sJ0MCduvkTHuoFAx5ZAOvqd8LmQGMQ=
 go.saifmahmud.name/pkg/log v0.4.0/go.mod h1:IdCBdXtmfrdKDk9EUjRS6MnJ2TWRIewEQdcz5pOKUXA=
 go.saifmahmud.name/pkg/telemetry v0.8.0 h1:ZkJtDiSrkJiBONZX5QNkep2ykGee1VNJeKO2WKDHwY0=

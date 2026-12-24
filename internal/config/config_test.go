@@ -15,6 +15,7 @@ import (
 
 	"go.saifmahmud.name/pkg/http/httphealth"
 
+	"go.saifmahmud.name/cloudflare-aop-controller/internal/cleanup"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/cloudflare"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config"
 	"go.saifmahmud.name/cloudflare-aop-controller/internal/config/configtest"
@@ -42,6 +43,7 @@ type sections struct {
 	leaves      leaves.Config
 	metrics     metrics.Config
 	health      httphealth.Config
+	cleanup     cleanup.Config
 }
 
 func load(t *testing.T, file string) sections {
@@ -53,7 +55,7 @@ func load(t *testing.T, file string) sections {
 		config.Provide(name, file),
 		fx.Populate(
 			&s.clusterName, &s.cloudflare, &s.gateways, &s.caSecret, &s.trustBundle, &s.kubernetes,
-			&s.election, &s.record, &s.timing, &s.leaves, &s.metrics, &s.health,
+			&s.election, &s.record, &s.timing, &s.leaves, &s.metrics, &s.health, &s.cleanup,
 		),
 	).RequireStart().RequireStop()
 
@@ -83,6 +85,7 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, leaves.ClusterName("eu-1"), s.clusterName)
 	assert.True(t, s.cloudflare.APIToken.IsSet())
 	assert.Empty(t, s.cloudflare.Zones, "no allowlist manages every zone the token lists")
+	assert.Empty(t, s.cloudflare.ClearZones, "no zone is listed for clearing")
 	assert.InDelta(t, 1.0, s.cloudflare.RequestsPerSecond, 0)
 	assert.Empty(t, s.gateways.GatewayClasses, "no filter considers every GatewayClass")
 	assert.Equal(t, kube.CASecretConfig{Name: "cluster-ca"}, s.caSecret)
@@ -97,6 +100,31 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, leaves.Config{Lifetime: 30 * 24 * time.Hour, RenewBefore: 10 * 24 * time.Hour}, s.leaves)
 	assert.Equal(t, 8090, s.metrics.Port)
 	assert.Equal(t, 9090, s.health.Port)
+	assert.Equal(t, cleanup.Config{}, s.cleanup, "cleanup stops no Deployment and waits for nothing")
+}
+
+// TestConfigCleanupFromTheEnvironment sets the cleanup settings as the chart does on its uninstall hook Job, in the
+// environment.
+func TestConfigCleanupFromTheEnvironment(t *testing.T) {
+	file := configtest.Isolate(t)
+	configtest.SetRequired(t)
+	t.Setenv("CLOUDFLARE_AOP_CONTROLLER_CLEANUP_DEPLOYMENT", "aop-cloudflare-aop-controller")
+	t.Setenv("CLOUDFLARE_AOP_CONTROLLER_CLEANUP_STOP_WAIT", "30s")
+
+	assert.Equal(t, cleanup.Config{Deployment: "aop-cloudflare-aop-controller", StopWait: 30 * time.Second},
+		load(t, file).cleanup)
+}
+
+func TestConfigClearZonesApartFromTheAllowlist(t *testing.T) {
+	file := configtest.Isolate(t)
+	configtest.SetRequired(t)
+	t.Setenv(configtest.EnvPrefix+"CLOUDFLARE_ZONES", "example.com")
+	t.Setenv(configtest.EnvPrefix+"CLOUDFLARE_CLEAR_ZONES", "example.org, example.net")
+
+	s := load(t, file)
+
+	assert.Equal(t, []string{"example.com"}, s.cloudflare.Zones)
+	assert.Equal(t, []string{"example.org", "example.net"}, s.cloudflare.ClearZones)
 }
 
 func TestConfigEnvOverridesFile(t *testing.T) {
@@ -165,6 +193,15 @@ func TestConfigRejects(t *testing.T) {
 			name:    "leader election without an id",
 			file:    "leader_election:\n  enabled: true\n  id: \"\"\n",
 			wantKey: "leader_election.id",
+		},
+		{
+			name: "zone both allowed and listed for clearing",
+			env: map[string]string{
+				"CLOUDFLARE_ZONES":       "example.com, example.org",
+				"CLOUDFLARE_CLEAR_ZONES": "example.org",
+			},
+			wantKey: "cloudflare.clear_zones",
+			want:    cloudflare.ErrClearedZoneAllowed,
 		},
 	}
 

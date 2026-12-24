@@ -16,6 +16,9 @@ cloudflare:
     key: token
   # -- The allowlist of zone names managed; empty manages every zone the token can list (cloudflare.zones).
   zones: []
+  # -- Zones the leader clears of this cluster's links and leaves; a listed zone isn't managed, and none may also be in
+  # zones (cloudflare.clear_zones).
+  clearZones: []
   # -- Cloudflare calls per second, with no burst above one; empty keeps the controller's 1
   # (cloudflare.requests_per_second).
   requestsPerSecond: null
@@ -106,6 +109,12 @@ telemetry:
   headers: {}
   # -- How an https endpoint is verified, as go.saifmahmud.name/pkg/tls/tlsconfig's client keys.
   tls: {}
+
+cleanup:
+  # -- Runs the cleanup command as a pre-delete hook Job, so helm uninstall first stops the controller, voids this
+  # cluster's links and deletes its leaves; helm uninstall --no-hooks skips it once. docs/operations.md, Uninstall,
+  # has the procedure.
+  onUninstall: true
 
 # -- Replicas: one leads and writes, the others sync their caches and stand by to take over.
 replicaCount: 2

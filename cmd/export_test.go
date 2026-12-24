@@ -1,3 +1,6 @@
 package cmd
 
-var RunRunners = runRunners
+var (
+	RunRunners     = runRunners
+	CleanupRunners = cleanupRunners
+)

@@ -1,9 +1,12 @@
 package zones_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -355,4 +358,113 @@ func TestZoneSentAgainAfterAListingWithoutIt(t *testing.T) {
 		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z), "back in the listing, sent again")
 		assert.False(t, z.Stale(exampleCom))
 	})
+}
+
+func newClearingZones(t *testing.T, lister zones.Lister, logger *slog.Logger, allowlist, clearZones []string,
+) *zones.Zones {
+	t.Helper()
+
+	return zones.New(zones.Params{
+		Lister: lister,
+		Config: cloudflare.Config{Zones: allowlist, ClearZones: clearZones},
+		Logger: logger,
+	})
+}
+
+// TestZoneListedForClearing resolves a hostname in a zone listed for clearing as Clearing, never assigned to a shorter
+// zone, with or without an allowlist, and leaves the zone out of the managed and the unmanaged zones alike.
+func TestZoneListedForClearing(t *testing.T) {
+	for _, allowlist := range [][]string{nil, {"example.com"}} {
+		t.Run(fmt.Sprintf("allowlist %v", allowlist), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				lister := NewMockLister(gomock.NewController(t))
+				lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, euExampleCom}, nil)
+
+				z := newClearingZones(t, lister, slog.New(slog.DiscardHandler), allowlist, []string{"eu.example.com"})
+				run(t, z)
+				receive(t, z)
+
+				assert.Equal(t, zones.Resolution{Zone: euExampleCom, Outcome: zones.Clearing},
+					z.Resolve("api.eu.example.com"), "never assigned to example.com")
+				assert.Equal(
+					t,
+					zones.Resolution{Zone: exampleCom, Outcome: zones.Resolved},
+					z.Resolve("api.example.com"),
+				)
+				assert.True(t, z.Clearing("eu.example.com"))
+				assert.False(t, z.Clearing("example.com"))
+				assert.False(t, z.Managed("eu.example.com"))
+				assert.True(t, z.Managed("example.com"))
+				assert.Empty(t, z.Unmanaged([]string{"example.com", "eu.example.com"}),
+					"a listed zone isn't reported as outside the allowlist")
+			})
+		})
+	}
+}
+
+// TestListedZoneSentOncePerListingThatNewlyHoldsIt sends a zone listed for clearing as a managed zone is sent: once
+// when a listing first holds it, again only after a listing without it, and never while the token doesn't list it,
+// which is logged once.
+func TestListedZoneSentOncePerListingThatNewlyHoldsIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lister := NewMockLister(gomock.NewController(t))
+		gomock.InOrder(
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, exampleOrg}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, exampleOrg}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom}, nil),
+			lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleCom, exampleOrg}, nil).AnyTimes(),
+		)
+
+		var logs bytes.Buffer
+
+		z := newClearingZones(t, lister, slog.New(slog.NewJSONHandler(&logs, nil)), nil, []string{"example.org"})
+		run(t, z)
+
+		assert.Equal(t, []cloudflare.Zone{exampleCom}, receive(t, z), "not listed by the token, never sent")
+		time.Sleep(resync)
+		assert.Empty(t, receive(t, z))
+		assert.Equal(t, 1, strings.Count(logs.String(), `"zone":"example.org"`),
+			"a listed zone the token doesn't list is logged once: %s", logs.String())
+
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{exampleOrg}, receive(t, z), "sent once the token lists it")
+		time.Sleep(resync)
+		assert.Empty(t, receive(t, z), "not sent again by the next listing")
+		time.Sleep(resync)
+		assert.Empty(t, receive(t, z))
+		time.Sleep(resync)
+		assert.Equal(t, []cloudflare.Zone{exampleOrg}, receive(t, z), "sent again after a listing without it")
+	})
+}
+
+// TestListOnce lists the zones once, as the cleanup command does with no runnable: it resolves hostnames against the
+// listing and returns it, and a failed listing returns the error and keeps the last complete one.
+func TestListOnce(t *testing.T) {
+	twin := cloudflare.Zone{ID: "zone-com-2", Name: "example.com"}
+
+	lister := NewMockLister(gomock.NewController(t))
+	gomock.InOrder(
+		lister.EXPECT().ListZones(gomock.Any()).Return([]cloudflare.Zone{exampleOrg, twin, exampleCom}, nil),
+		lister.EXPECT().ListZones(gomock.Any()).Return(nil, errors.New("page 2 failed")),
+	)
+
+	z := newZones(t, lister)
+
+	listed, err := z.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []cloudflare.Zone{exampleCom, exampleOrg}, listed, "one zone per name, the lowest ID, by name")
+	assert.Equal(t, zones.Resolution{Zone: exampleCom, Outcome: zones.Resolved}, z.Resolve("api.example.com"))
+
+	_, err = z.List(t.Context())
+	require.ErrorContains(t, err, "page 2 failed")
+	assert.Equal(t, zones.Resolution{Zone: exampleOrg, Outcome: zones.Resolved}, z.Resolve("shop.example.org"),
+		"a failed listing keeps the last complete list")
+
+	select {
+	case e := <-z.Events():
+		assert.Failf(t, "the one-off listing sends nothing", "%v", e.Object)
+	default:
+	}
 }

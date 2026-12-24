@@ -15,6 +15,7 @@ import (
 
 	controller "go.saifmahmud.name/cloudflare-aop-controller/internal/controller"
 	discovery "go.saifmahmud.name/cloudflare-aop-controller/internal/discovery"
+	leaves "go.saifmahmud.name/cloudflare-aop-controller/internal/leaves"
 	gomock "go.uber.org/mock/gomock"
 	v1 "k8s.io/api/core/v1"
 	types "k8s.io/apimachinery/pkg/types"
@@ -42,6 +43,21 @@ func NewMockClusterState(ctrl *gomock.Controller) *MockClusterState {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockClusterState) EXPECT() *MockClusterStateMockRecorder {
 	return m.recorder
+}
+
+// Bundle mocks base method.
+func (m *MockClusterState) Bundle(ctx context.Context) (leaves.Bundle, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Bundle", ctx)
+	ret0, _ := ret[0].(leaves.Bundle)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Bundle indicates an expected call of Bundle.
+func (mr *MockClusterStateMockRecorder) Bundle(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Bundle", reflect.TypeOf((*MockClusterState)(nil).Bundle), ctx)
 }
 
 // Desired mocks base method.

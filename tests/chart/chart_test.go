@@ -62,7 +62,14 @@ type rendered struct {
 func render(t *testing.T, chart string, sets []string, valuesFiles ...string) rendered {
 	t.Helper()
 
-	args := []string{"template", release, chart, "--namespace", namespace}
+	return renderRelease(t, release, chart, sets, valuesFiles...)
+}
+
+// renderRelease renders as render does, for the release name.
+func renderRelease(t *testing.T, name, chart string, sets []string, valuesFiles ...string) rendered {
+	t.Helper()
+
+	args := []string{"template", name, chart, "--namespace", namespace}
 
 	for _, s := range append(slices.Clone(required), sets...) {
 		args = append(args, "--set", s)
@@ -224,17 +231,22 @@ func TestChartLints(t *testing.T) {
 }
 
 func TestValuesReachTheConfig(t *testing.T) {
-	r := render(t, chartDir, []string{"timing.resyncInterval=5m"})
+	r := render(t, chartDir, []string{"timing.resyncInterval=5m", "cloudflare.clearZones={example.org}"})
 
 	l := load(t, r.configFile())
 
 	assert.Equal(t, leaves.ClusterName("eu-1"), l.ClusterName)
 	assert.Equal(t, 5*time.Minute, l.Timing.ResyncInterval)
+	assert.Equal(t, []string{"example.org"}, l.Cloudflare.ClearZones)
 }
+
+// fromEnvironment are the settings the chart sets in a pod's environment, never in the config file: the controller's
+// namespace, from the downward API, and the cleanup command's, on the uninstall hook Job.
+var fromEnvironment = []string{"kubernetes.namespace", "cleanup.deployment", "cleanup.stop_wait"}
 
 // TestEveryOperatorSettingIsAValue renders the chart with every value set, and checks that each setting
 // docs/configuration.md lists reaches the controller's config file, which the controller's own loader accepts with the
-// values given. The controller's namespace is the release's, from the downward API.
+// values given, except those the chart sets in the environment.
 func TestEveryOperatorSettingIsAValue(t *testing.T) {
 	r := render(t, chartDir, nil, "testdata/every-value.yaml")
 	path := r.configFile()
@@ -243,17 +255,21 @@ func TestEveryOperatorSettingIsAValue(t *testing.T) {
 	require.NoError(t, k8syaml.Unmarshal([]byte(r.configMap().Data[configKey]), &file))
 
 	for _, key := range documentedKeys(t) {
-		if key == "kubernetes.namespace" {
+		_, ok := lookup(file, key)
+
+		if slices.Contains(fromEnvironment, key) {
+			assert.False(t, ok, "%s is set in the environment, never in the config file", key)
+
 			continue
 		}
 
-		_, ok := lookup(file, key)
 		assert.True(t, ok, "%s isn't in the rendered config", key)
 	}
 
 	l := load(t, path)
 
 	assert.Equal(t, []string{"example.com", "example.org"}, l.Cloudflare.Zones)
+	assert.Equal(t, []string{"example.net"}, l.Cloudflare.ClearZones)
 	assert.InDelta(t, 2.0, l.Cloudflare.RequestsPerSecond, 0)
 	assert.Equal(t, kube.CASecretConfig{Namespace: "pki", Name: "cluster-ca"}, l.CASecret)
 	assert.Equal(
@@ -356,6 +372,28 @@ func TestRBACIsLeastPrivilege(t *testing.T) {
 
 	l := load(t, r.configFile())
 	assert.Equal(t, record, l.Record.Name, "the record the RBAC names is the one the controller writes")
+
+	t.Run("rules for the uninstall hook", func(t *testing.T) {
+		assert.True(t, allows(roles, namespace, "apps", "deployments/scale", d.Name, "patch"),
+			"scaling the release's Deployment by name")
+		assert.True(t, allows(roles, namespace, "", "configmaps", record, "delete"), "deleting the record by name")
+		assert.False(t, allows(roles, namespace, "apps", "deployments", d.Name, "patch"), "never the Deployment itself")
+	})
+
+	t.Run("hook off", func(t *testing.T) {
+		off := render(t, chartDir, []string{"cleanup.onUninstall=false"})
+
+		for _, role := range bound(t, off, "Role", sa) {
+			for _, rule := range role.rules {
+				assertNarrow(t, role.name, rule)
+				assert.NotContains(t, rule.Resources, "deployments/scale", "%s scales the Deployment", role.name)
+
+				if slices.Equal(rule.ResourceNames, []string{record}) {
+					assert.Equal(t, []string{"get", "update"}, rule.Verbs, "the record's rule is as without the hook")
+				}
+			}
+		}
+	})
 }
 
 // assertNarrow checks a rule grants no wildcard, reads Secrets only by the CA Secret's name, writes no Gateway, route

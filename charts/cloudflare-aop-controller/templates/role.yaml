@@ -17,10 +17,19 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [{{ include "cloudflare-aop-controller.recordName" . | quote }}]
-    verbs: [get, update]
+    verbs: [get, update{{ if .Values.cleanup.onUninstall }}, delete{{ end }}]
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [create]
+  {{- if .Values.cleanup.onUninstall }}
+  # For the uninstall hook: it scales the release's Deployment to 0 before it takes the lease, and deletes the record
+  # (above) once it names no hostname. The hook's Job shares the controller's ServiceAccount, so the controller holds
+  # both rules too while cleanup.onUninstall is true.
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [{{ $fullname | quote }}]
+    verbs: [patch]
+  {{- end }}
 ---
 {{- include "cloudflare-aop-controller.roleBinding" (dict "ctx" . "name" $fullname "namespace" .Release.Namespace) }}
 ---

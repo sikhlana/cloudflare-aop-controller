@@ -94,6 +94,37 @@ func (r *Record) Remove(ctx context.Context, zone string, hostnames ...string) e
 	return r.change(ctx, zone, hostnames, false)
 }
 
+// Delete deletes the record ConfigMap while it names no hostname, and keeps it otherwise. The resource version of the
+// record read or written last makes a delete that another write raced fail with a conflict, so the write is never
+// lost; a record that doesn't exist counts as deleted.
+func (r *Record) Delete(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.loaded {
+		if err := r.readLocked(ctx); err != nil {
+			return err
+		}
+	}
+
+	if !r.exists || len(r.zones) > 0 {
+		return nil
+	}
+
+	cm := &corev1.ConfigMap{}
+	cm.Namespace, cm.Name = r.key.Namespace, r.key.Name
+
+	err := r.writer.Delete(ctx, cm, client.Preconditions{ResourceVersion: &r.resourceVersion})
+
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("deleting the record: %w", err)
+	}
+
+	r.exists, r.resourceVersion = false, ""
+
+	return nil
+}
+
 func (r *Record) change(ctx context.Context, zone string, hostnames []string, add bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -21,12 +21,16 @@ Clearing a zone SHALL read every hostname the record names in it and every hostn
 - **WHEN** an opted-in route serves `shop.example.org`, its link points at an own leaf, and the record doesn't name it
 - **THEN** its link is written with enabled null
 
-### Requirement: Cleared hostnames are forgotten
-Clearing SHALL forget a hostname from the record once its link was voided, or once it was read pointing at no own leaf. It SHALL keep every hostname whose read or void failed.
+### Requirement: Cleared hostnames are forgotten once no own leaf is left
+Clearing SHALL forget a recorded hostname whose link was voided, or which was read pointing at no own leaf, only once the zone holds no own leaf other than one Cloudflare lists as pending deletion or deleted. Until then it SHALL keep the hostname recorded, so the zone stays covered across runs. It SHALL keep every hostname whose read or void failed.
 
 #### Scenario: Voided hostname
-- **WHEN** clearing voids `old.example.org`
+- **WHEN** clearing voids `old.example.org` and deletes the own leaf it pointed at
 - **THEN** the record no longer names it
+
+#### Scenario: Leaf left after the void
+- **WHEN** clearing voids `old.example.org` but can't delete the own leaf it pointed at
+- **THEN** the record still names `old.example.org`, and a rerun covers the zone and deletes the leaf
 
 #### Scenario: Void fails
 - **WHEN** the void of `old.example.org` fails
@@ -142,7 +146,7 @@ Left means a recorded hostname in a covered zone, or an own leaf there that Clou
 A rerun of the `cleanup` command SHALL make no link write for a hostname an earlier run voided and forgot, and SHALL read only the hostnames the record still names plus the routes' hostnames the record lacks.
 
 #### Scenario: Stopped part-way
-- **WHEN** a first run voided and forgot 100 of 150 recorded hostnames and was stopped
+- **WHEN** a first run cleared `example.com`, voiding and forgetting its 100 recorded hostnames, and was stopped before clearing `example.org`, where the record names 50
 - **THEN** a rerun reads the 50 still recorded and makes no link write for the other 100
 
 ### Requirement: The cleanup command deletes the empty record

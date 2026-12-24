@@ -616,6 +616,33 @@ func TestDesiredServing(t *testing.T) {
 	}}, got.Zones)
 }
 
+// TestDesiredInAZoneListedForClearing skips a hostname whose owning zone is listed for clearing, naming the zone, and
+// never assigns it to a shorter zone.
+func TestDesiredInAZoneListedForClearing(t *testing.T) {
+	resolver := NewMockResolver(gomock.NewController(t))
+	resolver.EXPECT().Resolve(gomock.Any()).DoAndReturn(func(hostname string) zones.Resolution {
+		if strings.HasSuffix(hostname, ".eu.example.com") {
+			return zones.Resolution{Zone: euExampleCom, Outcome: zones.Clearing}
+		}
+
+		return resolve(hostname)
+	}).AnyTimes()
+
+	got := discovery.New(discovery.Params{Resolver: resolver}).Desired(discovery.Input{
+		Gateways: []gatewayv1.Gateway{gateway("public", nil, listener("https", "", allNamespaces))},
+		HTTPRoutes: []gatewayv1.HTTPRoute{
+			httpRoute("team-a", "shop", []string{"api.eu.example.com", "api.example.com"}, to("public")),
+		},
+	})
+
+	assert.Equal(t, map[string][]string{"example.com": {"api.example.com"}}, desired(got),
+		"api.eu.example.com isn't assigned to example.com")
+	assert.Equal(t, []discovery.Skipped{{
+		Hostname: "api.eu.example.com", Reason: discovery.ReasonZoneClearing, Zone: "eu.example.com",
+		Route: httpRef("team-a", "shop"),
+	}}, got.Skipped)
+}
+
 // TestDesiredBeforeZonesAreListed checks nothing is desired or reported as zoneless before the first zone listing.
 func TestDesiredBeforeZonesAreListed(t *testing.T) {
 	resolver := NewMockResolver(gomock.NewController(t))
