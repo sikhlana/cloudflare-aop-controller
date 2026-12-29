@@ -36,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # Only what this job runs; modernize is a local `make fix` tool.
           install_args: go golangci-lint
@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # helm for the chart test under tests/chart, which go test ./... runs too.
           install_args: go setup-envtest helm
@@ -77,7 +77,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: go
       # govulncheck is a tool directive in go.mod (`go get -tool golang.org/x/vuln/cmd/govulncheck`),
@@ -97,7 +97,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: go helm
       # Given the values with no default; the chart test checks what renders.
@@ -125,7 +125,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Only the mise binary, to read mise.lock: no tool installed and no cache restored.
       - name: Set Up mise
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
           cache: false
@@ -171,7 +171,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: goreleaser hadolint
       - name: Run goreleaser check
@@ -191,7 +191,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: actionlint
       # Reads .github/actionlint.yaml; the runner's preinstalled shellcheck checks the run scripts.
@@ -210,7 +210,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Up Pinned Tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: zizmor
       # Every workflow and the Dependabot config, with the default persona; any finding fails the job. The token turns
@@ -236,7 +236,7 @@ jobs:
           persist-credentials: false
       # Only the mise binary, checked against its signed checksums: no tool installed and no cache restored.
       - name: Set Up mise
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
           cache: false
